@@ -46,7 +46,7 @@ const PICKS = [
     ask: 'CC Porte de DrômArdèche : elle recrute déjà pour un centre de santé à Saint-Rambert, quelle stratégie ici ?' },
   { code: '07076', g: 'A', titre: 'La piste ardéchoise, près de Montélimar',
     pros: ['ZIP médecins ; accès aux généralistes très faible', 'CH de Montélimar à 21 min, Privas à 28 min', 'Environ 17 000 habitants à moins de 8 km'],
-    cons: ['CHU très loin (plus d\'1 h 30)', 'Infirmiers en zone « très dotée », kinés intermédiaire', 'Maison de santé de Saulce-sur-Rhône à environ 7 km'],
+    cons: ['CHU loin (Nîmes, environ 1 h 25)', 'Infirmiers en zone « très dotée », kinés intermédiaire', 'Maison de santé de Saulce-sur-Rhône à environ 7 km'],
     ask: 'Mairie de Cruas : locaux et logement pour les soignants ?' },
 
   // ---------- groupe B : bons chiffres, mais quelque chose existe déjà ----------
@@ -55,8 +55,8 @@ const PICKS = [
     cons: ['Une « Maison Médicale » avec un généraliste apparaît dans les annuaires', 'Village de 1 200 habitants, CHU à 54 min'],
     ask: 'Mairie de Violay : le cabinet cherche-t-il des associés ou un repreneur ?' },
   { code: '01305', g: 'B', titre: 'Un pôle de santé déjà labellisé à rejoindre',
-    pros: ['ZIP médecins, kinés très sous-dotés', 'CH de Mâcon à 23 min', 'Maison de santé voisine à environ 13 km'],
-    cons: ['Le « pôle de santé de Pont-de-Vaux » est labellisé Maison France Santé', 'CHU à plus d\'1 h'],
+    pros: ['ZIP médecins, kinés très sous-dotés', 'CH de Mâcon à 23 min', 'Environ 14 600 habitants à moins de 8 km'],
+    cons: ['Le « pôle de santé de Pont-de-Vaux » est labellisé Maison France Santé', 'Maison de santé de Viré à environ 6 km, côté Saône-et-Loire', 'CHU à plus d\'1 h'],
     ask: 'Pôle de santé : manque-t-il des professionnels ?' },
   { code: '69248', g: 'B', titre: 'Un incubateur qui doit devenir une maison de santé',
     pros: ['ZIP médecins, kinés très sous-dotés', 'Hôpital de Roanne à 26 min', 'Incubateur de santé ouvert par la CPTS de l\'Ouest Rhodanien, destiné à devenir une structure pérenne : une porte d\'entrée toute trouvée'],
@@ -79,6 +79,9 @@ const PICKS = [
 const SRC = {
   zonages: 'https://www.auvergne-rhone-alpes.ars.sante.fr/zonages-des-professionnels-de-sante-en-auvergne-rhone-alpes-les-cartographies-en-vigueur',
   aides: 'https://www.auvergne-rhone-alpes.ars.sante.fr/comprendre-les-aides-et-dispositifs-mobilisables-pour-renforcer-lattractivite-de-son-territoire',
+  zBfc: 'https://www.bourgogne-franche-comte.paps.sante.fr/zones-eligibles-aux-aides-linstallation-de-medecins-en-bourgogne-franche-comte',
+  zPaca: 'https://www.paca.ars.sante.fr/zonages-des-professionnels-de-sante-liberaux-0',
+  zOcc: 'https://www.occitanie.paps.sante.fr/ou-minstaller-186',
   msp: 'https://www.auvergne-rhone-alpes.ars.sante.fr/comment-creer-une-maison-de-sante-pluriprofessionnelle-msp-demarches-suivre-pour-les-collectivites',
   paps: 'https://www.auvergne-rhone-alpes.paps.sante.fr/ou-minstaller-58',
   apl: 'https://data.drees.solidarites-sante.gouv.fr/explore/dataset/530_l-accessibilite-potentielle-localisee-apl/information/',

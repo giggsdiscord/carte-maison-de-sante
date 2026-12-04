@@ -9,8 +9,9 @@ function score(c, pros) {
     const apl = c.amg == null ? 50 : clamp((5 - c.amg) / 3.5) * 100;
     parts.push([0.6 * zone + 0.4 * apl, 2]);
   }
-  if (pros.mk && c.mk) parts.push([{ 1: 100, 2: 70, 3: 40, 4: 0 }[c.mk], 1]);
-  if (pros.ide && c.ide) parts.push([{ 1: 100, 2: 75, 3: 50, 4: 25, 5: 0 }[c.ide], 1]);
+  // zonage inconnu : note moyenne, pour ne pas avantager les départements sans liste publiée
+  if (pros.mk) parts.push([{ 1: 100, 2: 70, 3: 40, 4: 0 }[c.mk] ?? 50, 1]);
+  if (pros.ide) parts.push([{ 1: 100, 2: 75, 3: 50, 4: 25, 5: 0 }[c.ide] ?? 50, 1]);
   const weight = parts.reduce((s, p) => s + p[1], 0);
   const besoin = weight ? parts.reduce((s, p) => s + p[0] * p[1], 0) / weight : 50;
 

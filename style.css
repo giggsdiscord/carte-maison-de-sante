@@ -90,6 +90,8 @@ fieldset .check{display:inline-block;margin-right:12px}
 .chu{background:var(--chu)} .ch{background:var(--ch)}
 .hosp-icon.chu{border-radius:9px;font-size:12px}
 .hosp-icon.ch{border-radius:5px;font-size:9px;font-weight:700}
+.far .hosp-icon.chu{width:24px!important;height:24px!important;margin:-12px 0 0 -12px!important;font-size:9px;border-radius:6px}
+.far .hosp-icon.ch{width:11px!important;height:11px!important;margin:-6px 0 0 -6px!important;font-size:0;border-width:1.5px;border-radius:3px}
 .hosp.chu{display:inline-flex;width:30px;height:30px;border-radius:8px;font-size:11px;margin:0 6px 0 2px}
 .hosp.ch{display:inline-flex;width:20px;height:20px;border-radius:5px;font-size:9px;margin:0 11px 0 7px}
 .msp-icon,.msp-key{border-radius:50%;background:#fff;color:var(--ink);font-weight:800;text-align:center;box-shadow:0 0 0 1.5px #44555d}

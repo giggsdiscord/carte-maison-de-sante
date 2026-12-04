@@ -1,7 +1,9 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const nf = n => n.toLocaleString('fr-FR');
-const DEPS = { '01': 'Ain', '07': 'Ardèche', '26': 'Drôme', '38': 'Isère', '42': 'Loire', '69': 'Rhône', '73': 'Savoie', '74': 'Haute-Savoie' };
+const DEPS = { '01': 'Ain', '07': 'Ardèche', '26': 'Drôme', '38': 'Isère', '42': 'Loire', '69': 'Rhône', '73': 'Savoie', '74': 'Haute-Savoie',
+  '43': 'Haute-Loire', '71': 'Saône-et-Loire', '21': 'Côte-d’Or', '05': 'Hautes-Alpes', '04': 'Alpes-de-Haute-Provence', '84': 'Vaucluse', '48': 'Lozère' };
+const NOUVEAUX = ['21', '71', '43', '48', '84', '04', '05'];
 const MG = { ZIP: 'Zone d\'intervention prioritaire (ZIP)', ZAC: 'Zone d\'action complémentaire (ZAC)', HZ: 'Hors zonage' };
 const MK = { 1: 'Très sous-dotée', 2: 'Sous-dotée', 3: 'Intermédiaire', 4: 'Non prioritaire' };
 const IDE = { 1: 'Très sous-dotée', 2: 'Sous-dotée', 3: 'Intermédiaire', 4: 'Très dotée', 5: 'Sur-dotée' };
@@ -122,7 +124,7 @@ let zoneLayer = null, zonePolys = null;
 function loadZones() {
   return window.ZONES ? Promise.resolve() : new Promise((ok, ko) => {
     const s = document.createElement('script');
-    s.src = 'zones.js?v=3';
+    s.src = 'zones.js?v=4';
     s.onload = ok;
     s.onerror = () => { s.remove(); ko(); };
     document.head.append(s);
@@ -256,8 +258,8 @@ function select(c, { move = false } = {}) {
         <dt>CH</dt><dd>${hl(c.ch)}</dd>
         <dt>CHU</dt><dd>${hl(c.chu)}</dd>
         <dt>Médecins</dt><dd>${MG[c.mg] ?? 'Non renseigné'}</dd>
-        <dt>Kinés</dt><dd>${MK[c.mk] ?? 'Voir région voisine'}</dd>
-        <dt>Infirmiers</dt><dd>${IDE[c.ide] ?? 'Voir région voisine'}</dd>
+        <dt>Kinés</dt><dd>${MK[c.mk] ?? 'Non renseigné'}</dd>
+        <dt>Infirmiers</dt><dd>${IDE[c.ide] ?? 'Non renseigné'}</dd>
         <dt>FRR</dt><dd>${FRR[c.frr] ?? 'Non classée'}</dd>
         <dt>Généralistes</dt><dd>${dec(c.amg)} consultations/an/hab. (moy. ${dec(DATA.ref.amg)})</dd>
         <dt>Accès kinés</dt><dd>${c.amk == null ? '—' : Math.round(c.amk)} ETP/100 000 (moy. ${Math.round(DATA.ref.amk)})</dd>
@@ -387,17 +389,25 @@ function pages() {
   };
   const frrTop = DATA.communes.filter(c => c.frr && c.mg === 'ZIP' && !c.msp.length && !picks.has(c.code))
     .map(c => ({ c, s: score(c, { mg: 1, mk: 1, ide: 1 }).s })).sort((a, b) => b.s - a.s).slice(0, 8);
+  const hopMin = c => Math.min(c.ch?.[1] ?? 999, c.chu?.[1] ?? 999);
+  const nouveaux = NOUVEAUX.flatMap(d => DATA.communes
+    .filter(c => c.d === d && c.mg === 'ZIP' && !c.msp.length && c.ph > 0 && hopMin(c) <= 40)
+    .map(c => ({ c, s: score(c, { mg: 1, mk: 1, ide: 1 }).s })).sort((a, b) => b.s - a.s).slice(0, 3));
+  const table = list => `<div class="scroll"><table><thead><tr><th>Commune</th><th>Score</th><th>Département</th><th>CH</th><th>CHU</th><th>Favori</th></tr></thead><tbody>
+      ${list.map(({ c, s }) => `<tr><td><button class="link" data-code="${c.code}">${esc(c.n)}</button></td><td>${s}</td><td>${DEPS[c.d]}</td><td>${min(c.ch)}</td><td>${min(c.chu)}</td><td>${heart(c.code)}</td></tr>`).join('')}
+    </tbody></table></div>`;
   $('reco').innerHTML = `<h2>Les pistes à appeler en premier</h2>
-    <p>Zone prioritaire pour les médecins, pas de maison de santé recensée dans la commune, et mes recherches web n’y ont repéré ni maison ni pôle de santé. Une recherche web ne remplace pas un appel à la mairie. L'ordre ci-dessous tient compte de ces vérifications, pas seulement du score.</p>
+    <p>Zone prioritaire pour les médecins, pas de maison de santé recensée dans la commune, et mes recherches web n’y ont repéré ni maison ni pôle de santé. Une recherche web ne remplace pas un appel à la mairie. L'ordre ci-dessous tient compte de ces vérifications, pas seulement du score. Ces fiches rédigées portent sur l’Ain, l’Ardèche, la Drôme, l’Isère, la Loire, le Rhône et les deux Savoie.</p>
     <div class="cards">${PICKS.filter(p => p.g === 'A').map(card).join('')}</div>
     <h2>Bons chiffres, mais quelqu'un est déjà là</h2>
     <p>À envisager si vous préférez rejoindre ou renforcer une structure plutôt qu'en créer une.</p>
     <div class="cards">${PICKS.filter(p => p.g === 'B').map(card).join('')}</div>
     <h2>Prioritaires et classées FRR : l'avantage fiscal en plus</h2>
     <p>Sélection automatique (ZIP, FRR, pas de maison de santé dans la commune). Je n'ai <b>pas</b> vérifié ces communes par des recherches web, et leur CHU est souvent loin.</p>
-    <div class="scroll"><table><thead><tr><th>Commune</th><th>Score</th><th>Département</th><th>CH</th><th>CHU</th><th>Favori</th></tr></thead><tbody>
-      ${frrTop.map(({ c, s }) => `<tr><td><button class="link" data-code="${c.code}">${esc(c.n)}</button></td><td>${s}</td><td>${DEPS[c.d]}</td><td>${min(c.ch)}</td><td>${min(c.chu)}</td><td>${heart(c.code)}</td></tr>`).join('')}
-    </tbody></table></div>
+    ${table(frrTop)}
+    <h2>Côte-d’Or, Saône-et-Loire, Haute-Loire, Lozère, Vaucluse et Alpes</h2>
+    <p>Sélection automatique : jusqu’à 3 communes par département, en zone prioritaire, avec pharmacie, sans maison de santé sur place et à 40 min au plus d’un hôpital. <b>Non vérifiées</b> par des recherches web. En Côte-d’Or et Saône-et-Loire, les zonages kinés et infirmiers manquent presque partout.</p>
+    ${table(nouveaux)}
     <h2>Deux autres communes à regarder</h2>
     <p>En zone complémentaire (ZAC) pour les médecins, sans maison de santé dans la commune :</p>
     <div class="actions"><button data-code="74123">Faverges-Seythenex</button><button data-code="74037">Boëge</button></div>`;
@@ -415,6 +425,7 @@ function pages() {
     <tr><td>Médecin du sport</td><td>Pas de zonage propre</td><td>S'il exerce aussi comme généraliste, le zonage médecins peut s'appliquer et il pourrait compter parmi les deux généralistes : à confirmer avec l'ARS et l'Ordre. Les secteurs de montagne et de stations sont à regarder.</td></tr>
     <tr><td>Neurologue, psychiatre</td><td>Pas de zonage trouvé</td><td>Ils ne remplacent pas les deux généralistes. Avis de bon sens, non chiffré : privilégiez un bon lien avec l'hôpital (filtre « CHU à portée ») et un grand bassin ; un neurologue devra aussi penser à l'accès au matériel (EEG, EMG).</td></tr>
     </tbody></table></div>
+    <p class="sub">Attention : ces montants et la subvention régionale viennent des pages d’<b>Auvergne-Rhône-Alpes</b>. En Bourgogne-Franche-Comté, PACA et Occitanie, les aides régionales peuvent différer : voyez l’ARS concernée.</p>
     <p class="sub">Montants indicatifs lus sur les pages <a href="${SRC.aides}" target="_blank" rel="noopener">aides de l'ARS</a> et <a href="${SRC.paps}" target="_blank" rel="noopener">PAPS</a> : ils peuvent changer.</p>
     <h2>Impôts : France Ruralités Revitalisation (FRR)</h2>
     <p>L'ouverture d'un cabinet libéral dans une commune classée peut être exonérée d'impôt sur les bénéfices (<a href="${SRC.frr}" target="_blank" rel="noopener">Service-Public, fiche F31139</a>).</p>
@@ -431,15 +442,18 @@ function pages() {
     <li>Contacter l'ARS (délégation du département) et la CPAM pour confirmer zonages et aides.</li><li>Rédiger le projet de santé, puis chercher les financements.</li></ol>`;
 
   $('methode').innerHTML = `<h2>D'où viennent les données</h2>
-    <ul><li><a href="${SRC.zonages}" target="_blank" rel="noopener">Zonages ARS Auvergne-Rhône-Alpes</a> : médecins 2026, kinés 2024, infirmiers 2026.</li>
+    <ul><li><a href="${SRC.zonages}" target="_blank" rel="noopener">ARS Auvergne-Rhône-Alpes</a> : médecins 2026, kinés 2024, infirmiers 2026.</li>
+    <li><a href="${SRC.zBfc}" target="_blank" rel="noopener">Bourgogne-Franche-Comté</a> : médecins novembre 2025. Aucune liste trouvée pour les kinés et les infirmiers (quelques communes de Saône-et-Loire rattachées à Auvergne-Rhône-Alpes sont renseignées).</li>
+    <li><a href="${SRC.zPaca}" target="_blank" rel="noopener">PACA</a> : médecins janvier 2026, kinés juin 2025, infirmiers arrêté d’août 2020 (le plus récent trouvé). Les arrêtés kinés et infirmiers sont des documents scannés, lus par reconnaissance de texte : à confirmer pour la commune qui vous intéresse.</li>
+    <li><a href="${SRC.zOcc}" target="_blank" rel="noopener">Occitanie</a> (Lozère) : médecins octobre 2026, kinés et infirmiers 2025.</li>
     <li><a href="${SRC.apl}" target="_blank" rel="noopener">Accessibilité potentielle localisée (DREES)</a> 2024 : généralistes, kinés, infirmiers.</li>
     <li><a href="${SRC.finess}" target="_blank" rel="noopener">Répertoire FINESS</a> (novembre 2026) : hôpitaux, maisons de santé, pharmacies.</li>
     <li><a href="${SRC.frrList}" target="_blank" rel="noopener">Communes classées FRR et FRR+</a> (DGCL, juillet 2025).</li>
     <li>geo.api.gouv.fr pour les communes ; temps en voiture calculés avec OSRM sur les routes OpenStreetMap, <b>sans trafic, neige ni cols fermés</b>.</li></ul>
     <h2>Quelles communes sont sur la carte</h2>
-    <p>Dans l'Ain, l'Ardèche, la Drôme, l'Isère, la Loire, le Rhône, la Savoie et la Haute-Savoie : communes de 800 à 15 000 habitants, hors Métropole de Lyon et communes très denses, à 45 minutes au plus d'un hôpital de référence (liste choisie par moi, plus le CH de Mâcon). La Mure et Villard-de-Lans, à 46 minutes, figurent aussi sur la carte. Les hôpitaux suisses ne sont pas comptés. L'hôpital de Voiron, rattaché au CHU de Grenoble, est compté comme CH.</p>
+    <p>Dans l’Ain, les Alpes-de-Haute-Provence, les Hautes-Alpes, l’Ardèche, la Côte-d’Or, la Drôme, l’Isère, la Loire, la Haute-Loire, la Lozère, le Rhône, la Saône-et-Loire, la Savoie, la Haute-Savoie et le Vaucluse : communes de 800 à 15 000 habitants, hors Métropole de Lyon et communes très denses, à 45 minutes au plus d’un hôpital de référence (liste choisie par moi, y compris des hôpitaux situés juste en dehors de la zone). La Mure et Villard-de-Lans, à 46 minutes, figurent aussi sur la carte. Les hôpitaux suisses ne sont pas comptés. L’hôpital de Voiron, rattaché au CHU de Grenoble, est compté comme CH. En montagne et en Lozère, beaucoup de villages ont moins de 800 habitants et n’apparaissent donc pas.</p>
     <h2>Le score</h2>
-    <p>45 % besoin de soignants (zonages et accès aux généralistes ; les médecins comptent double), 20 % proximité hospitalière, 15 % population à moins de 8 km à vol d'oiseau, 20 % « place libre », c'est-à-dire la distance à la maison de santé la plus proche. Il est réduit de 10 % sans pharmacie. Le classement FRR n'entre pas dans le score : il a son propre filtre. C'est un outil de tri, pas un verdict.</p>
+    <p>45 % besoin de soignants (zonages et accès aux généralistes ; les médecins comptent double), 20 % proximité hospitalière, 15 % population à moins de 8 km à vol d'oiseau, 20 % « place libre », c'est-à-dire la distance à la maison de santé la plus proche. Un zonage kiné ou infirmier inconnu compte pour une note moyenne. Il est réduit de 10 % sans pharmacie. Le classement FRR n'entre pas dans le score : il a son propre filtre. C'est un outil de tri, pas un verdict.</p>
     <h2>Vos favoris</h2>
     <p>Ils sont enregistrés uniquement dans votre navigateur. Pour les partager, utilisez le lien proposé dans « Comparer ».</p>
     <h2>Ce que la carte ne dit pas</h2>
@@ -474,6 +488,10 @@ $('reset').addEventListener('click', () => {
 });
 $('switch').addEventListener('click', () => { setView($('carte').classList.contains('view-map') ? 'list' : 'map'); map.invalidateSize(); });
 map.on('zoomend', drawMap);
+// vue d'ensemble : hôpitaux plus petits pour laisser voir les communes
+const sizeHospitals = () => map.getContainer().classList.toggle('far', map.getZoom() < 8.5);
+map.on('zoomend', sizeHospitals);
+sizeHospitals();
 
 // survol d'un résultat : on le repère sur la carte
 $('list').addEventListener('mouseover', e => {
