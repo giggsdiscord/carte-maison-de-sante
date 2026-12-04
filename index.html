@@ -2,97 +2,136 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0d4f5c">
 <title>Où monter notre maison de santé ? Rhône-Alpes</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d4f5c'/%3E%3Cpath d='M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
-<header>
-  <div>
-    <h1>Où monter notre maison de santé ?</h1>
-    <p>Villages et petites villes de Rhône-Alpes à 45 min ou moins d'un hôpital. Données consultées en décembre 2026.</p>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <span><strong>Notre maison de santé</strong><small>Rhône-Alpes · décembre 2026</small></span>
   </div>
-  <nav id="tabs">
+  <nav id="tabs" aria-label="Sections">
     <button data-tab="carte" class="on">Carte</button>
-    <button data-tab="reco">Mes recommandations</button>
-    <button data-tab="pdf">Le PDF vérifié</button>
+    <button data-tab="reco">Mes pistes</button>
+    <button data-tab="comparer">Comparer <span class="pill" id="cmpN">0</span></button>
     <button data-tab="metiers">Métiers &amp; aides</button>
     <button data-tab="methode">Méthode</button>
   </nav>
 </header>
 
 <main>
-<section id="carte" class="tab on">
-  <aside>
-    <details id="filtres" open>
-      <summary>Filtres</summary>
-      <fieldset class="row">
-        <legend>Professions qui comptent dans le score</legend>
-        <label><input type="checkbox" id="pMg" checked> Médecins généralistes</label>
-        <label><input type="checkbox" id="pMk" checked> Kinés</label>
-        <label><input type="checkbox" id="pIde" checked> Infirmiers</label>
-      </fieldset>
-      <label class="field">Hôpital à moins de <output id="tOut">40</output> min
-        <input type="range" id="tMax" min="15" max="45" step="5" value="40">
-      </label>
-      <label class="field">Type d'hôpital
-        <select id="hType"><option value="any">CH (ville moyenne) ou CHU</option><option value="chu">CHU seulement</option></select>
-      </label>
-      <label class="field">Zonage médecins
-        <select id="mgZ">
-          <option value="ZIP,ZAC">Aidées (ZIP + ZAC)</option>
-          <option value="ZIP">Prioritaires seulement (ZIP)</option>
-          <option value="ZIP,ZAC,HZ">Toutes</option>
-        </select>
-      </label>
-      <label class="field">Taille de la commune
-        <select id="pop">
-          <option value="0-100000">Toutes</option>
-          <option value="0-2000">Village (moins de 2 000 hab.)</option>
-          <option value="2000-5000">Gros bourg (2 000 à 5 000)</option>
-          <option value="5000-100000">Petite ville (plus de 5 000)</option>
-        </select>
-      </label>
-      <label class="field">Département
-        <select id="dep"><option value="">Les 8 départements</option></select>
-      </label>
-      <label class="check"><input type="checkbox" id="noMsp" checked> Masquer les communes qui ont déjà une maison de santé</label>
-      <label class="field">Colorer la carte selon
-        <select id="colorBy">
-          <option value="score">Score global</option>
-          <option value="mg">Zonage médecins</option>
-          <option value="mk">Zonage kinés</option>
-          <option value="ide">Zonage infirmiers</option>
-        </select>
-      </label>
-      <div class="row">
-        <label><input type="checkbox" id="lHop" checked> <span class="key hop">H</span> Hôpitaux</label>
-        <label><input type="checkbox" id="lMsp"> <span class="key msp">+</span> Maisons de santé existantes</label>
+<section id="carte" class="tab on view-map">
+  <aside aria-label="Recherche et résultats">
+    <div class="tools">
+      <input type="search" id="q" placeholder="Chercher une commune ou un code postal" aria-label="Chercher une commune ou un code postal" autocomplete="off">
+      <div class="chips" role="group" aria-label="Filtres rapides">
+        <button class="chip" data-chip="reco" aria-pressed="false">★ Mes pistes</button>
+        <button class="chip" data-chip="fav" aria-pressed="false">♥ Favoris</button>
+        <button class="chip" data-chip="frr" aria-pressed="false">Impôts FRR</button>
+        <button class="chip" data-chip="chu" aria-pressed="false">CHU à portée</button>
       </div>
-    </details>
-    <div id="legend"></div>
-    <input type="search" id="q" placeholder="Chercher une commune (ignore les filtres)" aria-label="Chercher une commune">
-    <p id="count"></p>
+      <div class="zfilters">
+        <label class="field">Zonage médecins
+          <select id="mgZ">
+            <option value="ZIP,ZAC">Aidées (ZIP + ZAC)</option>
+            <option value="ZIP">Prioritaires (ZIP)</option>
+            <option value="ZAC">Complémentaires (ZAC)</option>
+            <option value="ZIP,ZAC,HZ">Toutes</option>
+          </select>
+        </label>
+        <label class="field">Zonage kinés
+          <select id="mkZ">
+            <option value="">Toutes</option>
+            <option value="1">Très sous-dotées</option>
+            <option value="1,2">Très sous et sous-dotées</option>
+            <option value="1,2,3">Sauf non prioritaires</option>
+          </select>
+        </label>
+      </div>
+      <details id="filtres">
+        <summary>Filtres et score <span class="pill" id="nFiltres" hidden></span></summary>
+        <div class="fields">
+          <label class="field wide">Hôpital à moins de <output id="tOut">40</output> min
+            <input type="range" id="tMax" min="15" max="45" step="5" value="40">
+          </label>
+          <label class="field wide">Taille
+            <select id="pop">
+              <option value="0-100000">Toutes</option>
+              <option value="0-2000">Moins de 2 000 hab.</option>
+              <option value="2000-5000">2 000 à 5 000</option>
+              <option value="5000-100000">Plus de 5 000</option>
+            </select>
+          </label>
+          <label class="field wide">Département
+            <select id="dep"><option value="">Les 8 départements</option></select>
+          </label>
+          <label class="check wide"><input type="checkbox" id="noMsp" checked> Masquer les communes qui ont déjà une maison de santé</label>
+          <fieldset class="wide">
+            <legend>Le score tient compte de</legend>
+            <label class="check"><input type="checkbox" id="pMg" checked> Médecins</label>
+            <label class="check"><input type="checkbox" id="pMk" checked> Kinés</label>
+            <label class="check"><input type="checkbox" id="pIde" checked> Infirmiers</label>
+          </fieldset>
+          <button type="button" class="link wide" id="reset">Réinitialiser les filtres</button>
+        </div>
+      </details>
+      <div class="listhead">
+        <span id="count" aria-live="polite"></span>
+        <select id="sort" aria-label="Trier par">
+          <option value="score">Meilleur score</option>
+          <option value="hop">Hôpital le plus proche</option>
+          <option value="chu">CHU le plus proche</option>
+          <option value="pop">Plus peuplées</option>
+        </select>
+      </div>
+    </div>
     <ol id="list"></ol>
+    <button id="more" hidden>Afficher plus</button>
   </aside>
+
   <div id="mapwrap">
     <div id="map"></div>
-    <article id="panel" hidden></article>
+    <details id="legend" open>
+      <summary>Légende</summary>
+      <select id="zone" aria-label="Carte de zonage en fond">
+        <option value="">Carte de zonage : aucune</option>
+        <option value="mg">Carte de zonage : médecins</option>
+        <option value="mk">Carte de zonage : kinés</option>
+        <option value="ide">Carte de zonage : infirmiers</option>
+      </select>
+      <select id="colorBy" aria-label="Couleur des points">
+        <option value="score">Points : score global</option>
+        <option value="frr">Points : classement FRR</option>
+      </select>
+      <div id="swatches"></div>
+      <label><input type="checkbox" id="lDots" checked> Communes candidates (points)</label>
+      <label><input type="checkbox" id="lChu" checked><span class="hosp chu">CHU</span> Hôpital universitaire</label>
+      <label><input type="checkbox" id="lCh" checked><span class="hosp ch">CH</span> Centre hospitalier</label>
+      <label><input type="checkbox" id="lMsp"><span class="msp-key">+</span> Maisons de santé existantes</label>
+      <div><span class="star-key">★</span> Mes pistes <span class="heart-key">♥</span> Vos favoris</div>
+    </details>
+    <article id="panel" hidden aria-label="Fiche de la commune"></article>
   </div>
+  <button id="switch" type="button">Voir la liste</button>
 </section>
 
 <section id="reco" class="tab doc"></section>
-<section id="pdf" class="tab doc"></section>
+<section id="comparer" class="tab doc"></section>
 <section id="metiers" class="tab doc"></section>
 <section id="methode" class="tab doc"></section>
 </main>
+<div id="toast" role="status" hidden></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="data.js"></script>
-<script src="score.js"></script>
-<script src="content.js"></script>
-<script src="app.js"></script>
+<script src="data.js?v=3"></script>
+<script src="score.js?v=3"></script>
+<script src="content.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

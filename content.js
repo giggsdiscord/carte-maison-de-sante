@@ -37,11 +37,11 @@ const PICKS = [
     cons: ['Petit village (1 400 habitants)', 'CHU à environ 50 min', 'Maison de santé de Saint-Laurent-de-Chamousset à environ 6 km'],
     ask: 'CC des Monts du Lyonnais : où voient-ils le prochain besoin ?' },
   { code: '42023', g: 'A', titre: 'Pilat : CH d\'Annonay et CHU de Saint-Étienne à moins de 40 min',
-    pros: ['ZIP médecins ; kinés en zone très sous-dotée', 'CH d\'Annonay à 18 min, CHU de Saint-Étienne à 39 min', 'Bourg-centre avec pharmacie'],
+    pros: ['ZIP médecins ; kinés en zone très sous-dotée', 'CH d\'Annonay à 18 min, CHU de Saint-Étienne à 39 min', 'Bourg-centre avec pharmacie', 'Commune classée FRR : exonération d’impôt possible'],
     cons: ['Bassin plus petit (moins de 8 000 habitants à moins de 8 km)', 'Maison de santé à environ 5 km (Saint-Julien-Molin-Molette)', 'Secteur de moyenne montagne'],
     ask: 'CC des Monts du Pilat : articulation avec la maison de santé voisine ?' },
   { code: '26148', g: 'A', titre: 'Drôme des collines, population un peu plus âgée',
-    pros: ['ZIP médecins ; kinés en zone très sous-dotée', 'Hôpital de Romans à 31 min', 'Population plus âgée que la moyenne : suivi et domicile'],
+    pros: ['ZIP médecins ; kinés en zone très sous-dotée', 'Hôpital de Romans à 31 min', 'Population plus âgée que la moyenne : suivi et domicile', 'Commune classée FRR : exonération d’impôt possible'],
     cons: ['CHU à plus d\'une heure', 'Maison de santé de Châteauneuf-de-Galaure à environ 6 km', 'Infirmiers en zone intermédiaire'],
     ask: 'CC Porte de DrômArdèche : elle recrute déjà pour un centre de santé à Saint-Rambert, quelle stratégie ici ?' },
   { code: '07076', g: 'A', titre: 'La piste ardéchoise, près de Montélimar',
@@ -76,27 +76,6 @@ const PICKS = [
     ask: 'Maison de santé de Thoiry : cherche-t-elle des associés ?' },
 ];
 
-// Les communes du PDF : temps annoncés contre temps calculés, et ce que disent les données.
-const PDF = [
-  { code: '74105', t: [['CH Alpes Léman', 20, 19]], v: 'Besoin confirmé (ZIP). Mais une maison de santé existe déjà dans la commune.' },
-  { code: '74037', t: [['CH Alpes Léman', 20, 13], ['CH Thonon', 30, 29]], v: 'ZAC, aucune maison de santé dans la commune (une à environ 7 km, Viuz-en-Sallaz). Une des pistes valables du PDF.' },
-  { code: '74001', t: [['CH Thonon', 35, 29]], v: 'Hors zonage pour les médecins et accès aux généralistes bien au-dessus de la moyenne : pas d\'aide liée au zonage.' },
-  { code: '74096', t: [['CH Annecy', 20, 15]], v: 'Le « fort déficit médical » n\'est pas confirmé : hors zonage médecins. Maison de santé existante. Infirmiers très sous-dotés.' },
-  { code: '74123', t: [['CH Annecy', '25–30', 44], ['CH Albertville', 25, 26]], v: 'ZAC, pas de maison de santé dans la commune, infirmiers très sous-dotés. Bonne piste, mais Annecy est plus loin qu\'annoncé.' },
-  { code: '01138', t: [['CH Chambéry', 35, 49], ['CH Belley', 15, 20]], v: 'ZAC (aide limitée), accès aux généralistes dans la moyenne haute. Pôle de santé à Chindrieux à environ 7 km. Statut FRR à vérifier.' },
-  { code: '73270', t: [['CH Chambéry', 25, 29], ['CH Albertville', 20, 29]], v: 'ZAC, kinés et infirmiers sous-dotés, mais maison de santé déjà présente.' },
-  { code: '73067', t: [['CH St-Jean-de-Maurienne', 12, 12], ['CH Chambéry', 45, 48]], v: 'ZIP confirmée, mais maison de santé déjà présente.' },
-  { code: '38412', t: [['CH Chambéry', 25, 34], ['CHU Grenoble', 35, 40]], v: 'Erreur importante : hors zonage pour les médecins en 2026, et non « zone sous-dense ». Maison de santé existante (Chartreuse Guiers).' },
-  { code: '38548', t: [['CHU Grenoble', '35–40', 46]], v: 'Hors zonage, offre de généralistes élevée, infirmiers « sur-dotés » (installation très limitée). À écarter, sauf projet sport/montagne.' },
-  { code: '38319', t: [['CH Romans', 25, 34], ['CHU Grenoble', 40, 56]], v: 'Hors zonage médecins, maison de santé existante, CHU nettement plus loin qu\'annoncé.' },
-  { code: '38416', t: [['CH Romans', 25, 29], ['CHU Grenoble', 40, 45]], v: 'ZIP, mais maison de santé déjà présente (labellisée Maison France Santé).' },
-  { code: '38269', t: [['CHU Grenoble', 40, 46]], v: '« Urgence démographique » non confirmée pour les généralistes : ZAC, accès au-dessus de la moyenne, maison(s) de santé déjà recensée(s).' },
-  { code: '38138', t: [['CH Bourgoin', 20, 21], ['HCL Lyon Est', 40, 47]], v: 'Manque de généralistes plausible (ZAC, accès faible), mais maison de santé déjà présente.' },
-  { code: '69010', t: [['CH Villefranche', 30, 34], ['Lyon Nord-Ouest', '25–30', 36]], v: 'Hors zonage médecins et maison de santé existante.' },
-  { code: '69238', t: [['Lyon Sud', '40–45', 49], ['CHU St-Étienne', 40, 36]], v: 'ZAC, kinés sous-dotés, mais maison de santé déjà présente.' },
-  { code: '01093', t: [['CH Bourg', 25, 28], ['CH Villefranche', 25, 32]], v: 'ZIP confirmée, mais maison de santé déjà présente.' },
-];
-
 const SRC = {
   zonages: 'https://www.auvergne-rhone-alpes.ars.sante.fr/zonages-des-professionnels-de-sante-en-auvergne-rhone-alpes-les-cartographies-en-vigueur',
   aides: 'https://www.auvergne-rhone-alpes.ars.sante.fr/comprendre-les-aides-et-dispositifs-mobilisables-pour-renforcer-lattractivite-de-son-territoire',
@@ -104,5 +83,6 @@ const SRC = {
   paps: 'https://www.auvergne-rhone-alpes.paps.sante.fr/ou-minstaller-58',
   apl: 'https://data.drees.solidarites-sante.gouv.fr/explore/dataset/530_l-accessibilite-potentielle-localisee-apl/information/',
   finess: 'https://www.data.gouv.fr/datasets/finess-structures-1/',
-  frr: 'https://entreprendre.service-public.gouv.fr/',
+  frr: 'https://entreprendre.service-public.gouv.fr/vosdroits/F31139',
+  frrList: 'https://www.collectivites-locales.gouv.fr/cohesion-territoriale/france-ruralites-revitalisation',
 };

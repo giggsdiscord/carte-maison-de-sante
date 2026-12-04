@@ -5,178 +5,402 @@ const DEPS = { '01': 'Ain', '07': 'Ardèche', '26': 'Drôme', '38': 'Isère', '4
 const MG = { ZIP: 'Zone d\'intervention prioritaire (ZIP)', ZAC: 'Zone d\'action complémentaire (ZAC)', HZ: 'Hors zonage' };
 const MK = { 1: 'Très sous-dotée', 2: 'Sous-dotée', 3: 'Intermédiaire', 4: 'Non prioritaire' };
 const IDE = { 1: 'Très sous-dotée', 2: 'Sous-dotée', 3: 'Intermédiaire', 4: 'Très dotée', 5: 'Sur-dotée' };
-const RAMP = ['#86b6ef', '#3987e5', '#1c5cab', '#0d366b']; // clair = besoin faible, foncé = besoin fort
+const FRR = { plus: 'FRR+', socle: 'FRR', benef: 'FRR (ex-ZRR, bénéficiaire)', part: 'FRR en partie', bpart: 'FRR en partie (ex-ZRR)' };
+const RAMP = ['#86b6ef', '#3987e5', '#1c5cab', '#0d366b']; // clair = faible, foncé = fort
+const NONE = '#b9bfc4';
 const byCode = new Map(DATA.communes.map(c => [c.code, c]));
 const picks = new Map(PICKS.map(p => [p.code, p]));
-const pdfs = new Map(PDF.map(p => [p.code, p]));
-const hop = i => DATA.hopitaux[i].n;
+const hopName = i => DATA.hopitaux[i].n;
 const dec = n => n == null ? '—' : n.toFixed(1).replace('.', ',');
+const hopMin = c => Math.min(c.ch ? c.ch[1] : 999, c.chu ? c.chu[1] : 999);
+const min = x => x ? `${x[1]} min` : '—';
+const mobile = () => matchMedia('(max-width:760px)').matches;
+const pros = () => ({ mg: $('pMg').checked, mk: $('pMk').checked, ide: $('pIde').checked });
+const sc = c => score(c, pros()).s;
+const scBucket = s => s >= 75 ? 3 : s >= 65 ? 2 : s >= 50 ? 1 : 0;
+
+// ---------- favoris (gardés dans ce navigateur) ----------
+const favs = new Set();
+try { JSON.parse(localStorage.getItem('msp-favs') || '[]').forEach(c => byCode.has(c) && favs.add(c)); } catch { /* stockage indisponible */ }
+const saveFavs = () => { try { localStorage.setItem('msp-favs', JSON.stringify([...favs])); } catch { /* idem */ } };
+const heart = code => `<button class="heart" data-fav="${code}" aria-pressed="${favs.has(code)}" aria-label="${favs.has(code) ? 'Retirer des favoris' : 'Ajouter aux favoris'}" title="Favori">♥</button>`;
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2200);
+}
 
 // ---------- avantages / inconvénients calculés à partir des données ----------
 function auto(c) {
-  const pros = [], cons = [];
-  if (c.mg === 'ZIP') pros.push('Zone prioritaire médecins : aides à l\'installation les plus élevées');
-  else if (c.mg === 'ZAC') pros.push('Zone complémentaire médecins : aides plus limitées');
-  else if (c.mg === 'HZ') cons.push('Hors zonage médecins : pas d\'aide liée au zonage');
+  const pro = [], con = [];
+  if (c.mg === 'ZIP') pro.push('Zone prioritaire médecins : aides à l\'installation les plus élevées');
+  else if (c.mg === 'ZAC') pro.push('Zone complémentaire médecins : aides plus limitées');
+  else if (c.mg === 'HZ') con.push('Hors zonage médecins : pas d\'aide liée au zonage');
+  if (c.frr === 'part' || c.frr === 'bpart') pro.push('Classée FRR en partie seulement : l\'exonération d\'impôt dépend de l\'adresse exacte');
+  else if (c.frr) pro.push('Classée FRR : exonération d\'impôt sur les bénéfices possible (sous conditions)');
   if (c.amg != null) {
-    if (c.amg < 2.5) pros.push(`Très peu de généralistes accessibles (${dec(c.amg)} contre ${dec(DATA.ref.amg)} en moyenne) : patientèle assurée`);
-    else if (c.amg > 4.2) cons.push(`Offre de généralistes déjà supérieure à la moyenne (${dec(c.amg)} contre ${dec(DATA.ref.amg)})`);
+    if (c.amg < 2.5) pro.push(`Très peu de généralistes accessibles (${dec(c.amg)} contre ${dec(DATA.ref.amg)} en moyenne) : patientèle assurée`);
+    else if (c.amg > 4.2) con.push(`Offre de généralistes déjà supérieure à la moyenne (${dec(c.amg)} contre ${dec(DATA.ref.amg)})`);
     const old = c.amg ? 1 - c.amg60 / c.amg : 0;
-    if (old >= 0.3) pros.push(`${Math.round(old * 100)} % de l'accès vient de médecins de plus de 60 ans : patientèles à reprendre (mais charge à prévoir)`);
+    if (old >= 0.3) pro.push(`${Math.round(old * 100)} % de l'accès vient de médecins de plus de 60 ans : patientèles à reprendre (mais charge à prévoir)`);
   }
-  if (c.mk === 1 || c.mk === 2) pros.push(`Kinés : zone ${MK[c.mk].toLowerCase()}`);
-  if (c.mk === 4) cons.push('Kinés : zone non prioritaire, conventionnement libéral limité');
-  if (c.ide === 1 || c.ide === 2) pros.push(`Infirmiers : zone ${IDE[c.ide].toLowerCase()}`);
-  if (c.ide === 4) cons.push('Infirmiers : zone très dotée');
-  if (c.ide === 5) cons.push('Infirmiers : zone sur-dotée, installation libérale très limitée');
+  if (c.mk === 1 || c.mk === 2) pro.push(`Kinés : zone ${MK[c.mk].toLowerCase()}`);
+  if (c.mk === 4) con.push('Kinés : zone non prioritaire, conventionnement libéral limité');
+  if (c.ide === 1 || c.ide === 2) pro.push(`Infirmiers : zone ${IDE[c.ide].toLowerCase()}`);
+  if (c.ide === 4) con.push('Infirmiers : zone très dotée');
+  if (c.ide === 5) con.push('Infirmiers : zone sur-dotée, installation libérale très limitée');
 
-  const t = Math.min(c.ch ? c.ch[1] : 999, c.chu ? c.chu[1] : 999);
-  if (t <= 20) pros.push(`Hôpital tout proche (${t} min)`);
-  else if (t > 30) cons.push(`Premier hôpital à ${t} min`);
-  if (c.chu && c.chu[1] <= 40) pros.push(`CHU à ${c.chu[1]} min`);
-  else if (c.chu && c.chu[1] > 60) cons.push(`CHU loin (${c.chu[1]} min)`);
+  const t = hopMin(c);
+  if (t <= 20) pro.push(`Hôpital tout proche (${t} min)`);
+  else if (t > 30) con.push(`Premier hôpital à ${t} min`);
+  if (c.chu && c.chu[1] <= 40) pro.push(`CHU à ${c.chu[1]} min`);
+  else if (c.chu && c.chu[1] > 60) con.push(`CHU loin (${c.chu[1]} min)`);
 
-  if (c.bassin >= 15000) pros.push(`Bassin de population important (${nf(c.bassin)} habitants à moins de 8 km)`);
-  else if (c.bassin < 6000) cons.push(`Petit bassin (${nf(c.bassin)} habitants à moins de 8 km)`);
-  if (c.age >= 1.06) pros.push('Population plus âgée que la moyenne : forte demande de suivi et de domicile');
+  if (c.bassin >= 15000) pro.push(`Bassin de population important (${nf(c.bassin)} habitants à moins de 8 km)`);
+  else if (c.bassin < 6000) con.push(`Petit bassin (${nf(c.bassin)} habitants à moins de 8 km)`);
+  if (c.age >= 1.06) pro.push('Population plus âgée que la moyenne : forte demande de suivi et de domicile');
 
-  if (c.msp.length) cons.push(`Maison de santé déjà présente : ${c.msp.join(', ')}`);
-  else if (!c.mspNear || c.mspNear[1] >= 8) pros.push('Aucune maison de santé recensée à moins de 8 km');
-  else if (c.mspNear[1] <= 5) cons.push(`Maison de santé à environ ${c.mspNear[1]} km (${c.mspNear[2]})`);
-  if (!c.ph) cons.push('Pas de pharmacie recensée dans la commune');
-  return { pros, cons };
+  if (c.msp.length) con.push(`Maison de santé déjà présente : ${c.msp.join(', ')}`);
+  else if (!c.mspNear || c.mspNear[1] >= 8) pro.push('Aucune maison de santé recensée à moins de 8 km');
+  else if (c.mspNear[1] <= 5) con.push(`Maison de santé à environ ${c.mspNear[1]} km (${c.mspNear[2]})`);
+  if (!c.ph) con.push('Pas de pharmacie recensée dans la commune');
+  return { pro, con };
 }
 const list = (cls, items) => items.length ? `<ul class="${cls}">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '<p class="sub">Rien de notable.</p>';
 
 // ---------- carte ----------
-const map = L.map('map', { preferCanvas: true }).setView([45.4, 5.4], 8);
+const map = L.map('map', { preferCanvas: true, zoomSnap: 0.5 });
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
-const dots = L.layerGroup().addTo(map), stars = L.layerGroup().addTo(map);
-const icon = (cls, txt, s) => L.divIcon({ className: cls, html: txt, iconSize: [s, s] });
-const hopLayer = L.layerGroup(DATA.hopitaux.map(h => L.marker(h.p, { icon: icon('hop-icon', 'H', 17), zIndexOffset: 500 }).bindTooltip(esc(h.n))));
-const mspLayer = L.layerGroup(DATA.msp.map(m => L.marker([m[0], m[1]], { icon: icon('msp-icon', '+', 13) }).bindTooltip(esc(m[2]))));
-
-const pros = () => ({ mg: $('pMg').checked, mk: $('pMk').checked, ide: $('pIde').checked });
-function bucket(c, mode, s) {
-  if (mode === 'score') return s >= 75 ? 3 : s >= 65 ? 2 : s >= 50 ? 1 : 0;
-  if (mode === 'mg') return { ZIP: 3, ZAC: 2, HZ: 0 }[c.mg] ?? null;
-  if (mode === 'mk') return c.mk ? 4 - c.mk : null;
-  return c.ide ? [3, 2, 1, 0, 0][c.ide - 1] : null;
-}
-const LEGENDS = {
-  score: ['Score sur 100', ['moins de 50', '50 à 64', '65 à 74', '75 et plus']],
-  mg: ['Zonage médecins', ['Hors zonage', null, 'ZAC', 'ZIP']],
-  mk: ['Zonage kinés', ['Non prioritaire', 'Intermédiaire', 'Sous-dotée', 'Très sous-dotée']],
-  ide: ['Zonage infirmiers', ['Très dotée / sur-dotée', 'Intermédiaire', 'Sous-dotée', 'Très sous-dotée']],
+map.fitBounds(L.latLngBounds(DATA.communes.map(c => c.p)), { padding: [10, 10] });
+const dots = L.layerGroup().addTo(map), marks = L.layerGroup().addTo(map);
+const ring = L.circleMarker([0, 0], { radius: 15, color: '#10222b', weight: 3, fill: false, interactive: false });
+const divIcon = (cls, html, size) => L.divIcon({ className: cls, html, iconSize: [size, size] });
+const hospLayer = type => L.layerGroup(DATA.hopitaux.filter(h => h.t === type).map(h => L.marker(h.p, {
+  icon: divIcon(`hosp-icon ${type.toLowerCase()}`, type, type === 'CHU' ? 34 : 20),
+  zIndexOffset: type === 'CHU' ? 900 : 500, title: h.n, alt: h.n,
+}).bindTooltip(`<b>${type}</b> · ${esc(h.n)}`)));
+const layers = {
+  lChu: hospLayer('CHU'),
+  lCh: hospLayer('CH'),
+  lMsp: L.layerGroup(DATA.msp.map(m => L.marker([m[0], m[1]], { icon: divIcon('msp-icon', '+', 13) }).bindTooltip(esc(m[2])))),
 };
-function legend(mode) {
-  const [title, labels] = LEGENDS[mode];
-  $('legend').innerHTML = `<b>${title}</b>` + labels.map((l, i) => l ? `<span><span class="dot" style="background:${RAMP[i]}"></span>${l}</span>` : '').join('') +
-    (mode !== 'score' ? '<span><span class="dot" style="background:var(--none)"></span>Non renseigné</span>' : '') +
-    '<span>★ mes recommandations</span>';
+
+function bucket(c, mode, s) {
+  if (mode === 'frr') return c.frr ? { part: 0, bpart: 0, benef: 1, socle: 2, plus: 3 }[c.frr] : null;
+  return scBucket(s);
+}
+// aplats : rampe plus étalée que celle des points, pour séparer les niveaux voisins
+const ZRAMP = ['#d6e6f8', '#94bdee', '#3d84da', '#0b2f60'];
+// niveau de besoin d'une zone (0 faible, 3 fort), pour les aplats
+const zoneLevel = {
+  mg: v => ({ ZIP: 3, ZAC: 2, HZ: 0 })[v] ?? null,
+  mk: v => v ? 4 - v : null,
+  ide: v => v ? [3, 2, 1, 0, 0][v - 1] : null,
+};
+const LEGENDS = {
+  score: [['Moins de 50', '50 à 64', '65 à 74', '75 et plus'], null],
+  mg: [['Hors zonage', null, 'ZAC', 'ZIP'], 'Non renseigné'],
+  mk: [['Non prioritaire', 'Intermédiaire', 'Sous-dotée', 'Très sous-dotée'], 'Non renseigné'],
+  ide: [['Très ou sur-dotée', 'Intermédiaire', 'Sous-dotée', 'Très sous-dotée'], 'Non renseigné'],
+  frr: [['En partie', 'Ex-ZRR', 'FRR', 'FRR+'], 'Non classée'],
+};
+const ZONE_TITLES = { mg: 'Zonage médecins (fond)', mk: 'Zonage kinés (fond)', ide: 'Zonage infirmiers (fond)' };
+function swatches(mode) {
+  const zone = $('zone').value, [labels, none] = LEGENDS[zone || mode];
+  const item = (color, label) => `<span><span class="dot${zone ? ' square' : ''}" style="background:${color}"></span>${label}</span>`;
+  $('swatches').innerHTML = (zone ? `<b>${ZONE_TITLES[zone]}</b>` : '') +
+    labels.map((l, i) => l ? item((zone ? ZRAMP : RAMP)[i], l) : '').join('') + (none ? item(NONE, none) : '') +
+    (zone ? '<small>Points blancs : communes candidates, plus gros = meilleur score.</small>' : '');
+  $('colorBy').hidden = !!zone;
 }
 
-function filtered() {
-  const tMax = +$('tMax').value, chuOnly = $('hType').value === 'chu', zones = $('mgZ').value.split(',');
-  const [lo, hi] = $('pop').value.split('-').map(Number), dep = $('dep').value, noMsp = $('noMsp').checked;
-  return DATA.communes.filter(c => {
-    const t = chuOnly ? (c.chu ? c.chu[1] : 999) : Math.min(c.ch ? c.ch[1] : 999, c.chu ? c.chu[1] : 999);
-    return t <= tMax && zones.includes(c.mg) && c.pop >= lo && c.pop < hi && (!dep || c.d === dep) && !(noMsp && c.msp.length);
+// ---------- cartes de zonage (aplats), chargées à la première demande ----------
+let zoneLayer = null, zonePolys = null;
+function loadZones() {
+  return window.ZONES ? Promise.resolve() : new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    s.src = 'zones.js?v=3';
+    s.onload = ok;
+    s.onerror = () => { s.remove(); ko(); };
+    document.head.append(s);
   });
 }
-const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
-
-function render() {
-  $('tOut').textContent = $('tMax').value;
-  const q = norm($('q').value.trim()), mode = $('colorBy').value, p = pros();
-  const set = q ? DATA.communes.filter(c => norm(c.n).includes(q) || c.cp === q) : filtered();
-  const rows = set.map(c => ({ c, s: score(c, p).s })).sort((a, b) => b.s - a.s);
-  dots.clearLayers(); stars.clearLayers(); legend(mode);
-  for (let i = rows.length - 1; i >= 0; i--) { // les meilleurs au-dessus
-    const { c, s } = rows[i], b = bucket(c, mode, s);
-    L.circleMarker(c.p, { radius: 6, weight: 1, color: '#fff', fillOpacity: .95, fillColor: b == null ? '#b9bfc4' : RAMP[b] })
-      .bindTooltip(`${esc(c.n)} — ${s}/100`).on('click', () => show(c)).addTo(dots);
-    if (picks.has(c.code)) L.marker(c.p, { icon: icon('star-icon', '★', 20), zIndexOffset: 1000 })
-      .bindTooltip(`★ ${esc(c.n)} — ${s}/100`).on('click', () => show(c)).addTo(stars);
+async function drawZones() {
+  const mode = $('zone').value;
+  if (!mode) { zoneLayer?.remove(); drawMap(); return; }
+  try {
+    if (!window.ZONES) { toast('Chargement de la carte de zonage…'); await loadZones(); }
+  } catch {
+    $('zone').value = '';
+    toast('Carte de zonage indisponible, réessayez');
+    return;
   }
-  $('count').textContent = `${nf(rows.length)} commune${rows.length > 1 ? 's' : ''}` + (rows.length > 60 ? ' (les 60 mieux notées ci-dessous)' : '');
-  $('list').innerHTML = rows.slice(0, 60).map(({ c, s }) => `<li><button data-code="${c.code}"><span class="sc">${s}</span>
-    <span>${picks.has(c.code) ? '★ ' : ''}${esc(c.n)} <small>${DEPS[c.d]} · ${nf(c.pop)} hab. · ${c.mg ?? '?'} · hôpital ${Math.min(c.ch?.[1] ?? 999, c.chu?.[1] ?? 999)} min</small></span></button></li>`).join('');
+  if (!zonePolys) {
+    zonePolys = ZONES.map(z => {
+      const [code, name, mg, mk, ide, geometry] = z;
+      const poly = L.polygon(geometry, { color: '#fff', weight: .6, fillOpacity: .72 })
+        .bindTooltip(`<b>${esc(name)}</b><br>Médecins : ${mg ?? '—'}<br>Kinés : ${MK[mk] ?? '—'}<br>Infirmiers : ${IDE[ide] ?? '—'}`, { sticky: true })
+        .on('click', () => byCode.has(code) ? select(byCode.get(code)) : toast(`${name} : hors des communes candidates`));
+      return { poly, mg, mk, ide };
+    });
+    zoneLayer = L.layerGroup(zonePolys.map(z => z.poly));
+  }
+  if ($('zone').value !== mode) return; // l'utilisateur a changé entre-temps
+  for (const z of zonePolys) {
+    const level = zoneLevel[mode](z[mode]);
+    z.poly.setStyle({ fillColor: level == null ? NONE : ZRAMP[level] });
+  }
+  zoneLayer.addTo(map);
+  drawMap(); // les points sont redessinés après les aplats, donc au-dessus
 }
 
-function show(c) {
-  const p = score(c, pros()), a = auto(c), pick = picks.get(c.code), pdf = pdfs.get(c.code);
-  const hl = x => x ? `${x[1]} min — ${esc(hop(x[0]))}` : '—';
-  const near = c.chu && c.ch && c.chu[1] < c.ch[1] ? c.chu : c.ch || c.chu;
-  const h = near && DATA.hopitaux[near[0]];
-  $('panel').innerHTML = `<button class="close" aria-label="Fermer">✕</button>
-    <h2>${pick ? '★ ' : ''}${esc(c.n)}</h2>
-    <p class="sub">${esc(c.cp)} · ${DEPS[c.d]} · ${nf(c.pop)} habitants · ${esc(c.epci)}</p>
-    <div class="badges"><span class="badge"><b>Score ${p.s}/100</b></span><span class="badge">Besoin ${p.besoin}</span><span class="badge">Hôpital ${p.hop}</span><span class="badge">Bassin ${p.bassin}</span><span class="badge">Pas de concurrence ${p.libre}</span></div>
-    ${pick ? `<div class="note"><b>Mon avis : ${esc(pick.titre)}</b>${list('pros', pick.pros)}${list('cons', pick.cons)}<b>À demander :</b> ${esc(pick.ask)}</div>` : ''}
-    ${pdf ? `<div class="note"><b>Dans le PDF :</b> ${esc(pdf.v)}</div>` : ''}
-    <dl>
-      <dt>CH le plus proche</dt><dd>${hl(c.ch)}</dd>
-      <dt>CHU le plus proche</dt><dd>${hl(c.chu)}</dd>
-      <dt>Médecins</dt><dd>${MG[c.mg] ?? 'Non renseigné'}</dd>
-      <dt>Kinés</dt><dd>${MK[c.mk] ?? 'Voir région voisine'}</dd>
-      <dt>Infirmiers</dt><dd>${IDE[c.ide] ?? 'Voir région voisine'}</dd>
-      <dt>Généralistes</dt><dd>${dec(c.amg)} consultations/an/hab. (moy. ${dec(DATA.ref.amg)})</dd>
-      <dt>Kinés (accès)</dt><dd>${c.amk == null ? '—' : Math.round(c.amk)} ETP/100 000 (moy. ${Math.round(DATA.ref.amk)})</dd>
-      <dt>Infirmiers (accès)</dt><dd>${c.aide == null ? '—' : Math.round(c.aide)} ETP/100 000 (moy. ${Math.round(DATA.ref.aide)})</dd>
-      <dt>Bassin 8 km</dt><dd>${nf(c.bassin)} habitants</dd>
-      <dt>Pharmacies</dt><dd>${c.ph}</dd>
-      <dt>Maisons de santé</dt><dd>${c.msp.length ? esc(c.msp.join(', ')) : c.mspNear ? `Aucune ici. Plus proche : environ ${c.mspNear[1]} km (${esc(c.mspNear[2])})` : '—'}</dd>
-      <dt>Territoire de santé</dt><dd>${esc(c.tvs) || '—'}</dd>
-    </dl>
-    <h3>Avantages</h3>${list('pros', a.pros)}
-    <h3>Inconvénients</h3>${list('cons', a.cons)}
-    ${h ? `<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${c.p}&destination=${h.p}">Vérifier le trajet vers l'hôpital avec le trafic</a></p>` : ''}`;
+// ---------- filtres et liste ----------
+const chips = { reco: false, fav: false, frr: false, chu: false };
+const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
+const DEFAULTS = { tMax: '40', mgZ: 'ZIP,ZAC', mkZ: '', pop: '0-100000', dep: '', noMsp: true };
+let shown = 40, rows = [], selected = null;
+
+function filtered() {
+  const q = norm($('q').value.trim());
+  if (q) return DATA.communes.filter(c => norm(c.n).includes(q) || c.cp.startsWith(q));
+  if (chips.reco || chips.fav) return DATA.communes.filter(c => (chips.reco && picks.has(c.code)) || (chips.fav && favs.has(c.code)));
+  const tMax = +$('tMax').value, zones = $('mgZ').value.split(','), dep = $('dep').value, noMsp = $('noMsp').checked;
+  const kine = $('mkZ').value ? $('mkZ').value.split(',').map(Number) : null;
+  const [lo, hi] = $('pop').value.split('-').map(Number);
+  return DATA.communes.filter(c =>
+    (chips.chu ? (c.chu ? c.chu[1] : 999) : hopMin(c)) <= tMax && zones.includes(c.mg) && c.pop >= lo && c.pop < hi &&
+    (!dep || c.d === dep) && !(noMsp && c.msp.length) && !(chips.frr && !c.frr) && (!kine || kine.includes(c.mk)));
+}
+
+const radius = b => (b == null ? 3.5 : [4, 5, 6, 7][b]) + Math.max(0, Math.min(4, map.getZoom() - 8.5));
+
+function drawMap() {
+  const mode = $('colorBy').value, zone = $('zone').value;
+  dots.clearLayers(); marks.clearLayers(); swatches(mode);
+  const byImportance = rows.map(r => ({ ...r, b: bucket(r.c, mode, r.s) })).sort((a, b) => (a.b ?? -1) - (b.b ?? -1) || a.s - b.s);
+  for (const { c, s, b } of $('lDots').checked ? byImportance : []) {
+    const style = zone
+      ? { radius: radius(scBucket(s)) - 1.5, weight: 1.5, color: '#10222b', fillColor: '#fff', fillOpacity: 1 }
+      : { radius: radius(b), weight: 1.2, color: '#fff', fillColor: b == null ? NONE : RAMP[b], fillOpacity: .93 };
+    L.circleMarker(c.p, style)
+      .bindTooltip(`<b>${esc(c.n)}</b> · ${s}/100`).on('click', () => select(c)).addTo(dots);
+    const fav = favs.has(c.code), pick = picks.has(c.code);
+    if (fav || pick) L.marker(c.p, { icon: fav ? divIcon('fav-icon', '♥', 20) : divIcon('star-icon', '★', 22), zIndexOffset: 1000, alt: c.n })
+      .bindTooltip(`<b>${esc(c.n)}</b> · ${s}/100`).on('click', () => select(c)).addTo(marks);
+  }
+}
+
+function drawList() {
+  $('list').innerHTML = rows.slice(0, shown).map(({ c, s }) => `<li data-row="${c.code}" class="${selected === c.code ? 'sel' : ''}">
+    <button class="row" data-code="${c.code}">
+      <span class="sc b${scBucket(s)}" title="Score sur 100">${s}</span>
+      <span><strong>${picks.has(c.code) ? '★ ' : ''}${esc(c.n)}</strong>
+        <span class="meta">${DEPS[c.d]} · ${nf(c.pop)} hab.</span>
+        <span class="tags"><span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
+          <span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span></span>
+      </span>
+    </button>${heart(c.code)}</li>`).join('') ||
+    `<li class="empty">${chips.fav ? 'Aucun favori pour l\'instant. Touchez ♥ sur une commune.' : 'Aucune commune ne correspond. Élargissez les filtres.'}</li>`;
+  $('more').hidden = rows.length <= shown;
+}
+
+function render(keepPage) {
+  if (keepPage !== true) shown = 40;
+  $('tOut').textContent = $('tMax').value;
+  const sort = $('sort').value;
+  const key = { score: r => -r.s, hop: r => hopMin(r.c), chu: r => r.c.chu ? r.c.chu[1] : 999, pop: r => -r.c.pop }[sort];
+  rows = filtered().map(c => ({ c, s: sc(c) })).sort((a, b) => key(a) - key(b) || b.s - a.s);
+
+  const q = $('q').value.trim();
+  const note = q ? ' · recherche dans toutes les communes' : chips.reco || chips.fav ? ' · autres filtres ignorés' : '';
+  $('count').textContent = `${nf(rows.length)} commune${rows.length > 1 ? 's' : ''}${note}`;
+  const changed = Object.entries(DEFAULTS).filter(([k, v]) => !['mgZ', 'mkZ'].includes(k) && (k === 'noMsp' ? $(k).checked : $(k).value) !== v).length +
+    ['pMg', 'pMk', 'pIde'].filter(k => !$(k).checked).length;
+  $('nFiltres').textContent = changed;
+  $('nFiltres').hidden = !changed;
+  $('cmpN').textContent = favs.size;
+  document.querySelectorAll('[data-chip]').forEach(b => b.setAttribute('aria-pressed', chips[b.dataset.chip]));
+  drawList();
+  drawMap();
+}
+
+// ---------- fiche d'une commune ----------
+function select(c, { move = false } = {}) {
+  selected = c.code;
+  const p = score(c, pros()), a = auto(c), pick = picks.get(c.code);
+  const hl = x => x ? `${x[1]} min — ${esc(hopName(x[0]))}` : '—';
+  const route = (x, label) => x ? `<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${c.p}&destination=${DATA.hopitaux[x[0]].p}">Trajet vers le ${label} (avec trafic)</a>` : '';
+  const bar = (label, v) => `<span>${label}</span><span class="bar"><i style="width:${v}%"></i></span><span>${v}</span>`;
+  $('panel').innerHTML = `<div class="phead">
+      <div><h2>${pick ? '★ ' : ''}${esc(c.n)}</h2><p class="sub">${esc(c.cp)} · ${DEPS[c.d]} · ${nf(c.pop)} habitants<br>${esc(c.epci)}</p></div>
+      ${heart(c.code)}<button class="icon-btn" data-close aria-label="Fermer la fiche">✕</button>
+    </div>
+    <div class="pbody">
+      <div class="scorebox">
+        <div class="ring" style="--v:${p.s}" role="img" aria-label="Score ${p.s} sur 100"><span>${p.s}</span></div>
+        <div class="bars">${bar('Besoin', p.besoin)}${bar('Hôpital', p.hop)}${bar('Bassin', p.bassin)}${bar('Place libre', p.libre)}</div>
+      </div>
+      <div class="tiles">
+        <div class="tile t-ch">CH le plus proche<b>${min(c.ch)}</b>${c.ch ? esc(hopName(c.ch[0])) : ''}</div>
+        <div class="tile t-chu">CHU le plus proche<b>${min(c.chu)}</b>${c.chu ? esc(hopName(c.chu[0])) : ''}</div>
+        <div class="tile">Zonage médecins<b>${c.mg ?? '—'}</b>${c.mg === 'ZIP' ? 'prioritaire' : c.mg === 'ZAC' ? 'complémentaire' : 'hors zonage'}</div>
+        <div class="tile">Exonération d'impôt<b>${c.frr ? (c.frr === 'plus' ? 'FRR+' : 'FRR') : 'Non'}</b>${c.frr ? esc(FRR[c.frr]) : 'pas classée FRR'}</div>
+      </div>
+      ${pick ? `<div class="note"><b>Mon avis : ${esc(pick.titre)}</b>${list('pros', pick.pros)}${list('cons', pick.cons)}<b>À demander :</b> ${esc(pick.ask)}</div>` : ''}
+      <h3>Avantages</h3>${list('pros', a.pro)}
+      <h3>Inconvénients</h3>${list('cons', a.con)}
+      <details><summary>Tous les chiffres</summary><dl>
+        <dt>CH</dt><dd>${hl(c.ch)}</dd>
+        <dt>CHU</dt><dd>${hl(c.chu)}</dd>
+        <dt>Médecins</dt><dd>${MG[c.mg] ?? 'Non renseigné'}</dd>
+        <dt>Kinés</dt><dd>${MK[c.mk] ?? 'Voir région voisine'}</dd>
+        <dt>Infirmiers</dt><dd>${IDE[c.ide] ?? 'Voir région voisine'}</dd>
+        <dt>FRR</dt><dd>${FRR[c.frr] ?? 'Non classée'}</dd>
+        <dt>Généralistes</dt><dd>${dec(c.amg)} consultations/an/hab. (moy. ${dec(DATA.ref.amg)})</dd>
+        <dt>Accès kinés</dt><dd>${c.amk == null ? '—' : Math.round(c.amk)} ETP/100 000 (moy. ${Math.round(DATA.ref.amk)})</dd>
+        <dt>Accès infirmiers</dt><dd>${c.aide == null ? '—' : Math.round(c.aide)} ETP/100 000 (moy. ${Math.round(DATA.ref.aide)})</dd>
+        <dt>Bassin 8 km</dt><dd>${nf(c.bassin)} habitants</dd>
+        <dt>Pharmacies</dt><dd>${c.ph}</dd>
+        <dt>Maisons de santé</dt><dd>${c.msp.length ? esc(c.msp.join(', ')) : c.mspNear ? `Aucune ici. Plus proche : environ ${c.mspNear[1]} km (${esc(c.mspNear[2])})` : '—'}</dd>
+        <dt>Territoire de santé</dt><dd>${esc(c.tvs) || '—'}</dd>
+      </dl></details>
+      <div class="actions">${route(c.ch, 'CH')}${route(c.chu, 'CHU')}</div>
+    </div>`;
   $('panel').hidden = false;
   $('panel').scrollTop = 0;
+  $('carte').classList.add('has-panel');
+  ring.setLatLng(c.p).addTo(map);
+  if (move) {
+    // on décale le centre pour que la commune ne soit pas cachée par la fiche
+    const zoom = 11, offset = mobile() ? L.point(0, map.getSize().y * 0.3) : L.point(200, 0);
+    map.setView(map.unproject(map.project(c.p, zoom).add(offset), zoom), zoom);
+  }
+  document.querySelectorAll('#list li').forEach(li => li.classList.toggle('sel', li.dataset.row === c.code));
+  history.replaceState(null, '', '#c=' + c.code);
+}
+
+function closePanel() {
+  selected = null;
+  $('panel').hidden = true;
+  $('carte').classList.remove('has-panel');
+  ring.remove();
+  document.querySelectorAll('#list li.sel').forEach(li => li.classList.remove('sel'));
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
+function setView(view) {
+  $('carte').classList.toggle('view-map', view === 'map');
+  $('carte').classList.toggle('view-list', view === 'list');
+  $('switch').textContent = view === 'map' ? 'Voir la liste' : 'Voir la carte';
 }
 
 function goTo(code) {
   const c = byCode.get(code);
   if (!c) return;
   tab('carte');
-  map.setView(c.p, 11);
-  show(c);
+  setView('map');
+  select(c, { move: true });
 }
+
 function tab(name) {
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.id === name));
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   if (name === 'carte') map.invalidateSize();
-  window.scrollTo(0, 0);
+  else $(name).scrollTop = 0;
+  if (name === 'comparer') compare();
+}
+
+function toggleFav(code) {
+  const added = !favs.has(code);
+  added ? favs.add(code) : favs.delete(code);
+  saveFavs();
+  toast(`${byCode.get(code).n} ${added ? 'ajoutée aux' : 'retirée des'} favoris`);
+  const top = document.querySelector('aside').scrollTop;
+  render(true);
+  document.querySelector('aside').scrollTop = top;
+  document.querySelectorAll(`[data-fav="${code}"]`).forEach(b => {
+    b.setAttribute('aria-pressed', added);
+    b.setAttribute('aria-label', added ? 'Retirer des favoris' : 'Ajouter aux favoris');
+  });
+  if ($('comparer').classList.contains('on')) compare();
+}
+
+// ---------- comparaison des favoris ----------
+function compare() {
+  const set = [...favs].map(code => byCode.get(code));
+  if (!set.length) {
+    $('comparer').innerHTML = `<h2>Comparer vos favoris</h2><p>Aucune commune en favori. Touchez ♥ sur la carte, dans la liste ou dans « Mes pistes », puis revenez ici pour les comparer côte à côte.</p>
+      <div class="actions"><button class="primary" data-tab="reco">Voir mes pistes</button><button data-tab="carte">Retour à la carte</button></div>`;
+    return;
+  }
+  const best = (values, dir) => {
+    const nums = values.filter(v => v != null);
+    if (set.length < 2 || new Set(nums).size < 2) return () => false;
+    const target = dir === 'max' ? Math.max(...nums) : Math.min(...nums);
+    return v => v === target;
+  };
+  const row = (label, html, value, dir) => {
+    const isBest = value ? best(set.map(value), dir) : () => false;
+    return `<tr><th scope="row">${label}</th>${set.map(c => `<td class="${value && isBest(value(c)) ? 'best' : ''}">${html(c)}</td>`).join('')}</tr>`;
+  };
+  $('comparer').innerHTML = `<h2>Comparer vos favoris</h2>
+    <p>En vert, la meilleure valeur de la ligne.</p>
+    <div class="actions" style="margin-bottom:12px"><button class="primary" data-share>Copier le lien à envoyer aux potes</button></div>
+    <p id="shareBox" hidden><input id="share" readonly aria-label="Lien de partage"></p>
+    <div class="scroll"><table class="compare">
+      <thead><tr><th>Commune</th>${set.map(c => `<th scope="col"><button class="link" data-code="${c.code}">${esc(c.n)}</button> ${heart(c.code)}<br><span class="meta">${DEPS[c.d]} · ${nf(c.pop)} hab.</span></th>`).join('')}</tr></thead>
+      <tbody>
+        ${row('Score', c => `${sc(c)}/100`, sc, 'max')}
+        ${row('CH le plus proche', c => `${min(c.ch)}<br><span class="meta">${c.ch ? esc(hopName(c.ch[0])) : ''}</span>`, c => c.ch?.[1], 'min')}
+        ${row('CHU le plus proche', c => `${min(c.chu)}<br><span class="meta">${c.chu ? esc(hopName(c.chu[0])) : ''}</span>`, c => c.chu?.[1], 'min')}
+        ${row('Médecins', c => c.mg ?? '—')}
+        ${row('Kinés', c => MK[c.mk] ?? '—')}
+        ${row('Infirmiers', c => IDE[c.ide] ?? '—')}
+        ${row('Classement FRR', c => FRR[c.frr] ?? 'Non')}
+        ${row('Accès aux généralistes', c => `${dec(c.amg)}<br><span class="meta">plus bas = plus de besoin</span>`, c => c.amg, 'min')}
+        ${row('Population à 8 km', c => nf(c.bassin), c => c.bassin, 'max')}
+        ${row('Maison de santé', c => c.msp.length ? 'Déjà sur place' : c.mspNear ? `à ${c.mspNear[1]} km (${esc(c.mspNear[2])})` : '—')}
+        ${row('Pharmacies', c => c.ph)}
+        ${row('Mon avis', c => picks.has(c.code) ? esc(picks.get(c.code).titre) : '<span class="meta">Pas analysée à la main</span>')}
+      </tbody></table></div>`;
+}
+
+function share() {
+  const url = `${location.origin}${location.pathname}#favs=${[...favs].join(',')}`;
+  const fallback = () => { $('shareBox').hidden = false; $('share').value = url; $('share').select(); };
+  navigator.clipboard ? navigator.clipboard.writeText(url).then(() => toast('Lien copié'), fallback) : fallback();
 }
 
 // ---------- pages de texte ----------
 function pages() {
   const card = p => {
-    const c = byCode.get(p.code);
-    return `<div class="card"><h3>${esc(c.n)} <small>(${c.d})</small></h3><p class="sub">${esc(p.titre)}</p>
-      <div class="badges"><span class="badge"><b>${score(c, { mg: 1, mk: 1, ide: 1 }).s}/100</b></span><span class="badge">${nf(c.pop)} hab.</span><span class="badge">${c.mg}</span></div>
-      ${list('pros', p.pros)}${list('cons', p.cons)}<p><b>À demander :</b> ${esc(p.ask)}</p><button data-code="${c.code}">Voir sur la carte</button></div>`;
+    const c = byCode.get(p.code), s = score(c, { mg: 1, mk: 1, ide: 1 }).s;
+    return `<article class="card">
+      <header><span class="sc b${scBucket(s)}">${s}</span><div><h3>${esc(c.n)}</h3><span class="meta">${DEPS[c.d]} · ${nf(c.pop)} hab.</span></div>${heart(c.code)}</header>
+      <p class="sub">${esc(p.titre)}</p>
+      <span class="tags"><span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}<span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span></span>
+      ${list('pros', p.pros)}${list('cons', p.cons)}<p><b>À demander :</b> ${esc(p.ask)}</p>
+      <div class="actions"><button data-code="${c.code}">Voir sur la carte</button></div></article>`;
   };
+  const frrTop = DATA.communes.filter(c => c.frr && c.mg === 'ZIP' && !c.msp.length && !picks.has(c.code))
+    .map(c => ({ c, s: score(c, { mg: 1, mk: 1, ide: 1 }).s })).sort((a, b) => b.s - a.s).slice(0, 8);
   $('reco').innerHTML = `<h2>Les pistes à appeler en premier</h2>
     <p>Zone prioritaire pour les médecins, pas de maison de santé recensée dans la commune, et mes recherches web n’y ont repéré ni maison ni pôle de santé. Une recherche web ne remplace pas un appel à la mairie. L'ordre ci-dessous tient compte de ces vérifications, pas seulement du score.</p>
     <div class="cards">${PICKS.filter(p => p.g === 'A').map(card).join('')}</div>
     <h2>Bons chiffres, mais quelqu'un est déjà là</h2>
     <p>À envisager si vous préférez rejoindre ou renforcer une structure plutôt qu'en créer une.</p>
     <div class="cards">${PICKS.filter(p => p.g === 'B').map(card).join('')}</div>
-    <h2>Issues du PDF et encore intéressantes</h2>
-    <p><button data-code="74123">Faverges-Seythenex</button> et <button data-code="74037">Boëge</button> : en zone complémentaire (ZAC), sans maison de santé dans la commune.</p>`;
-
-  $('pdf').innerHTML = `<h2>Le « Guide d'implantation MSP » confronté aux données</h2>
-    <div class="note"><b>L'essentiel :</b> la plupart des communes du guide ont déjà une maison de santé, plusieurs sont hors zonage pour les médecins, et certains temps de trajet sont sous-estimés.</div>
-    <div class="scroll"><table><thead><tr><th>Commune</th><th>Médecins</th><th>Maison de santé sur place</th><th>Trajets : PDF → calculé</th><th>Verdict</th></tr></thead><tbody>
-    ${PDF.map(p => { const c = byCode.get(p.code); return `<tr><td><button data-code="${c.code}">${esc(c.n)}</button></td><td>${c.mg}</td><td>${c.msp.length ? 'Oui' : 'Non'}</td>
-      <td>${p.t.map(t => `${esc(t[0])} : ${t[1]} → <b>${t[2]} min</b>`).join('<br>')}</td><td>${esc(p.v)}</td></tr>`; }).join('')}
+    <h2>Prioritaires et classées FRR : l'avantage fiscal en plus</h2>
+    <p>Sélection automatique (ZIP, FRR, pas de maison de santé dans la commune). Je n'ai <b>pas</b> vérifié ces communes par des recherches web, et leur CHU est souvent loin.</p>
+    <div class="scroll"><table><thead><tr><th>Commune</th><th>Score</th><th>Département</th><th>CH</th><th>CHU</th><th>Favori</th></tr></thead><tbody>
+      ${frrTop.map(({ c, s }) => `<tr><td><button class="link" data-code="${c.code}">${esc(c.n)}</button></td><td>${s}</td><td>${DEPS[c.d]}</td><td>${min(c.ch)}</td><td>${min(c.chu)}</td><td>${heart(c.code)}</td></tr>`).join('')}
     </tbody></table></div>
-    <h2>Autres points à corriger dans le guide</h2>
-    <ul><li>Il cite le contrat CAIM. Les pages 2026 de l'ARS et du portail PAPS présentent à la place une aide à la primo-installation (10 000 € en ZIP, 5 000 € en ZAC).</li>
-    <li>La subvention régionale « jusqu'à 250 000 € » figure bien sur le <a href="${SRC.msp}" target="_blank" rel="noopener">site de l'ARS</a> (plafond, zones en déficit). Son ouverture en 2026 reste à confirmer auprès de la Région.</li>
-    <li>Le noyau « 2 médecins généralistes + 1 paramédical » est confirmé par l'ARS.</li></ul>`;
+    <h2>Deux autres communes à regarder</h2>
+    <p>En zone complémentaire (ZAC) pour les médecins, sans maison de santé dans la commune :</p>
+    <div class="actions"><button data-code="74123">Faverges-Seythenex</button><button data-code="74037">Boëge</button></div>`;
 
   $('metiers').innerHTML = `<h2>Monter la maison de santé</h2>
     <ul><li>Équipe minimale : <b>2 médecins généralistes et 1 professionnel paramédical</b> (<a href="${SRC.msp}" target="_blank" rel="noopener">ARS</a>), réunis autour d'un projet de santé validé par l'ARS.</li>
@@ -189,11 +413,18 @@ function pages() {
     <tr><td>Infirmiers</td><td>5 niveaux (2026)</td><td>Très sous-dotée : aides à l'installation jusqu'à 27 500 € ou 37 500 € sur 5 ans selon le contrat. Zones sur-dotées : installation libérale très limitée.</td></tr>
     <tr><td>Podologues</td><td>Aucun zonage trouvé chez l'ARS</td><td>Regardez surtout le bassin de population, la part de personnes âgées et la concurrence locale (non calculée ici).</td></tr>
     <tr><td>Médecin du sport</td><td>Pas de zonage propre</td><td>S'il exerce aussi comme généraliste, le zonage médecins peut s'appliquer et il pourrait compter parmi les deux généralistes : à confirmer avec l'ARS et l'Ordre. Les secteurs de montagne et de stations sont à regarder.</td></tr>
-    <tr><td>Neurologue, psychiatre</td><td>Pas de zonage trouvé</td><td>Ils ne remplacent pas les deux généralistes. Avis de bon sens, non chiffré : privilégiez un bon lien avec l'hôpital (filtre « CHU seulement » si besoin) et un grand bassin ; un neurologue devra aussi penser à l'accès au matériel (EEG, EMG).</td></tr>
+    <tr><td>Neurologue, psychiatre</td><td>Pas de zonage trouvé</td><td>Ils ne remplacent pas les deux généralistes. Avis de bon sens, non chiffré : privilégiez un bon lien avec l'hôpital (filtre « CHU à portée ») et un grand bassin ; un neurologue devra aussi penser à l'accès au matériel (EEG, EMG).</td></tr>
     </tbody></table></div>
     <p class="sub">Montants indicatifs lus sur les pages <a href="${SRC.aides}" target="_blank" rel="noopener">aides de l'ARS</a> et <a href="${SRC.paps}" target="_blank" rel="noopener">PAPS</a> : ils peuvent changer.</p>
-    <h2>Fiscalité : France Ruralités Revitalisation (FRR)</h2>
-    <p>Une activité créée dans une commune classée FRR entre juillet 2024 et fin 2029 peut être exonérée d'impôt sur les bénéfices, totalement les 5 premières années. <b>La carte n'indique pas ce classement</b> : demandez-le au service des impôts pour vos communes favorites (<a href="${SRC.frr}" target="_blank" rel="noopener">entreprendre.service-public.gouv.fr</a>).</p>
+    <h2>Impôts : France Ruralités Revitalisation (FRR)</h2>
+    <p>L'ouverture d'un cabinet libéral dans une commune classée peut être exonérée d'impôt sur les bénéfices (<a href="${SRC.frr}" target="_blank" rel="noopener">Service-Public, fiche F31139</a>).</p>
+    <ul><li>Création ou reprise entre le 1er juillet 2024 et le 31 décembre 2029 (à partir de 2025 en FRR+).</li>
+    <li>Exonération totale pendant 5 ans, puis 25 %, 50 % et 75 % des bénéfices imposés les 6e, 7e et 8e années.</li>
+    <li>Déclaration contrôlée obligatoire en FRR : le régime micro est exclu (il est admis en FRR+).</li>
+    <li>Si plus de 25 % de l'activité se fait hors zone, cette part est imposée.</li>
+    <li>Plafond d'aides de 300 000 € sur 3 ans ; pas de cumul avec d'autres zonages fiscaux, choix à faire dans les 6 mois.</li>
+    <li>La cotisation foncière (CFE) et la taxe foncière ne sont exonérées que si la commune ou l'intercommunalité l'a voté.</li></ul>
+    <p>La carte utilise la <a href="${SRC.frrList}" target="_blank" rel="noopener">liste officielle de juillet 2025</a>. Un changement plus récent n'y figurerait pas : faites confirmer par le service des impôts ou un expert-comptable.</p>
     <h2>La suite, dans l'ordre</h2>
     <ol><li>Fixer le noyau de l'équipe et qui s'installe quand.</li><li>Choisir 3 ou 4 communes ici et les visiter.</li>
     <li>Appeler la mairie, la communauté de communes et la CPTS : projet existant ? locaux ? logement ?</li>
@@ -203,32 +434,80 @@ function pages() {
     <ul><li><a href="${SRC.zonages}" target="_blank" rel="noopener">Zonages ARS Auvergne-Rhône-Alpes</a> : médecins 2026, kinés 2024, infirmiers 2026.</li>
     <li><a href="${SRC.apl}" target="_blank" rel="noopener">Accessibilité potentielle localisée (DREES)</a> 2024 : généralistes, kinés, infirmiers.</li>
     <li><a href="${SRC.finess}" target="_blank" rel="noopener">Répertoire FINESS</a> (novembre 2026) : hôpitaux, maisons de santé, pharmacies.</li>
+    <li><a href="${SRC.frrList}" target="_blank" rel="noopener">Communes classées FRR et FRR+</a> (DGCL, juillet 2025).</li>
     <li>geo.api.gouv.fr pour les communes ; temps en voiture calculés avec OSRM sur les routes OpenStreetMap, <b>sans trafic, neige ni cols fermés</b>.</li></ul>
     <h2>Quelles communes sont sur la carte</h2>
-    <p>Dans l'Ain, l'Ardèche, la Drôme, l'Isère, la Loire, le Rhône, la Savoie et la Haute-Savoie : communes de 800 à 15 000 habitants, hors Métropole de Lyon et communes très denses, à 45 minutes au plus d'un hôpital de référence (liste choisie par moi, plus le CH de Mâcon). Les communes du PDF sont ajoutées d'office. Les hôpitaux suisses ne sont pas comptés.</p>
+    <p>Dans l'Ain, l'Ardèche, la Drôme, l'Isère, la Loire, le Rhône, la Savoie et la Haute-Savoie : communes de 800 à 15 000 habitants, hors Métropole de Lyon et communes très denses, à 45 minutes au plus d'un hôpital de référence (liste choisie par moi, plus le CH de Mâcon). La Mure et Villard-de-Lans, à 46 minutes, figurent aussi sur la carte. Les hôpitaux suisses ne sont pas comptés. L'hôpital de Voiron, rattaché au CHU de Grenoble, est compté comme CH.</p>
     <h2>Le score</h2>
-    <p>45 % besoin de soignants (zonages et accès aux généralistes ; les médecins comptent double), 20 % proximité hospitalière, 15 % population à moins de 8 km à vol d'oiseau, 20 % distance à la maison de santé la plus proche. Il est réduit de 10 % sans pharmacie. C'est un outil de tri, pas un verdict.</p>
+    <p>45 % besoin de soignants (zonages et accès aux généralistes ; les médecins comptent double), 20 % proximité hospitalière, 15 % population à moins de 8 km à vol d'oiseau, 20 % « place libre », c'est-à-dire la distance à la maison de santé la plus proche. Il est réduit de 10 % sans pharmacie. Le classement FRR n'entre pas dans le score : il a son propre filtre. C'est un outil de tri, pas un verdict.</p>
+    <h2>Vos favoris</h2>
+    <p>Ils sont enregistrés uniquement dans votre navigateur. Pour les partager, utilisez le lien proposé dans « Comparer ».</p>
     <h2>Ce que la carte ne dit pas</h2>
     <ul><li>Les projets en cours et certaines maisons médicales n'apparaissent pas dans FINESS (exemple : Thoiry). Une fiche FINESS peut aussi être périmée.</li>
-    <li>Prix de l'immobilier, logement, écoles, transports, emploi des conjoints, classement FRR.</li>
+    <li>Prix de l'immobilier, logement, écoles, transports, emploi des conjoints.</li>
     <li>La concurrence pour les podologues et les spécialistes.</li></ul>`;
 }
 
 // ---------- démarrage ----------
 for (const [k, v] of Object.entries(DEPS).sort((a, b) => a[0].localeCompare(b[0]))) $('dep').add(new Option(v, k));
 pages();
-hopLayer.addTo(map);
-['pMg', 'pMk', 'pIde', 'hType', 'mgZ', 'pop', 'dep', 'noMsp', 'colorBy'].forEach(id => $(id).addEventListener('change', render));
+layers.lChu.addTo(map);
+layers.lCh.addTo(map);
+for (const [id, layer] of Object.entries(layers)) $(id).addEventListener('change', e => e.target.checked ? layer.addTo(map) : layer.remove());
+['pMg', 'pMk', 'pIde', 'mgZ', 'mkZ', 'pop', 'dep', 'noMsp', 'sort'].forEach(id => $(id).addEventListener('change', () => {
+  render();
+  if (selected && id.startsWith('p') && id !== 'pop') select(byCode.get(selected));
+}));
+$('colorBy').addEventListener('change', drawMap);
+$('lDots').addEventListener('change', drawMap);
+$('zone').addEventListener('change', drawZones);
 $('tMax').addEventListener('input', render);
 $('q').addEventListener('input', render);
-$('lHop').addEventListener('change', e => e.target.checked ? hopLayer.addTo(map) : hopLayer.remove());
-$('lMsp').addEventListener('change', e => e.target.checked ? mspLayer.addTo(map) : mspLayer.remove());
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter' && rows.length) goTo(rows[0].c.code); });
+$('more').addEventListener('click', () => { shown += 40; drawList(); });
+$('reset').addEventListener('click', () => {
+  for (const [k, v] of Object.entries(DEFAULTS)) k === 'noMsp' ? ($(k).checked = v) : ($(k).value = v);
+  ['pMg', 'pMk', 'pIde'].forEach(k => { $(k).checked = true; });
+  Object.keys(chips).forEach(k => { chips[k] = false; });
+  $('q').value = '';
+  render();
+});
+$('switch').addEventListener('click', () => { setView($('carte').classList.contains('view-map') ? 'list' : 'map'); map.invalidateSize(); });
+map.on('zoomend', drawMap);
+
+// survol d'un résultat : on le repère sur la carte
+$('list').addEventListener('mouseover', e => {
+  const li = e.target.closest('li[data-row]');
+  if (li && !mobile()) ring.setLatLng(byCode.get(li.dataset.row).p).addTo(map);
+});
+$('list').addEventListener('mouseleave', () => selected ? ring.setLatLng(byCode.get(selected).p).addTo(map) : ring.remove());
+
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.tab) tab(b.dataset.tab);
+  if (b.dataset.fav) toggleFav(b.dataset.fav);
+  else if (b.dataset.tab) tab(b.dataset.tab);
   else if (b.dataset.code) goTo(b.dataset.code);
-  else if (b.classList.contains('close')) $('panel').hidden = true;
+  else if (b.dataset.chip) { chips[b.dataset.chip] = !chips[b.dataset.chip]; $('q').value = ''; render(); }
+  else if ('close' in b.dataset) closePanel();
+  else if ('share' in b.dataset) share();
 });
-if (matchMedia('(max-width:760px)').matches) $('filtres').open = false;
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('panel').hidden) closePanel(); });
+
+if (mobile()) $('legend').open = false;
 render();
+
+// lien partagé : #favs=code,code ou #c=code
+function fromHash() {
+  const [key, value] = location.hash.slice(1).split('=');
+  if (key === 'c' && byCode.has(value)) goTo(value);
+  if (key === 'favs' && value) {
+    value.split(',').filter(c => byCode.has(c)).forEach(c => favs.add(c));
+    saveFavs();
+    history.replaceState(null, '', location.pathname + location.search);
+    render();
+    tab('comparer');
+  }
+}
+window.addEventListener('hashchange', fromHash);
+fromHash();
