@@ -52,7 +52,45 @@ function setNote(code, patch) {
   saveNotes();
 }
 const stTag = code => { const st = noteOf(code).st; return st ? `<span class="tag st st-${st}">${STATUTS[st]}</span>` : ''; };
-const frDate = iso => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+// ---------- domiciles de l'équipe et temps de trajet (OSRM, gardés dans ce navigateur) ----------
+let homes = [];
+try { homes = JSON.parse(stored('msp-homes') || '[]').filter(h => h && h.ll); } catch { homes = []; }
+const saveHomes = () => store('msp-homes', JSON.stringify(homes));
+const ready = () => homes.filter(h => h.t);
+const teamMax = c => { const hs = ready(); return hs.length ? Math.max(...hs.map(h => h.t[c.code] ?? 999)) : null; };
+const STE = window.TRAJ?.ste, ste = c => STE?.t[c.code]; // trajet fixe vers Saint-Étienne (précalculé)
+const hm = m => m == null || m >= 999 ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+async function computeHome(h) {
+  const list = DATA.communes, t = {};
+  for (let i = 0; i < list.length; i += 290) {
+    const part = list.slice(i, i + 290);
+    const coords = [h.ll, ...part.map(c => c.p)].map(([la, lo]) => `${lo.toFixed(4)},${la.toFixed(4)}`).join(';');
+    const res = await fetch(`https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=duration`);
+    if (!res.ok) throw new Error(res.status);
+    const j = await res.json();
+    j.durations[0].slice(1).forEach((s, k) => { t[part[k].code] = s == null ? 999 : Math.round(s / 60); });
+    toast(`Trajets depuis ${h.nom} : ${Math.min(100, Math.round((i + part.length) / list.length * 100))} %`);
+    await new Promise(r => setTimeout(r, 400));
+  }
+  h.t = t;
+}
+async function addHome(v) {
+  if (homes.some(h => h.code === v.code)) return toast(`${v.nom} est déjà dans la liste`);
+  const h = { code: v.code, nom: v.nom, ll: [v.centre.coordinates[1], v.centre.coordinates[0]] };
+  homes.push(h);
+  drawHomes();
+  try { await computeHome(h); toast(`Trajets depuis ${h.nom} calculés`); }
+  catch { homes = homes.filter(x => x !== h); toast('Calcul des trajets impossible pour l’instant, réessayez'); }
+  saveHomes(); drawHomes(); render(); if (selected) select(byCode.get(selected));
+}
+function drawHomes() {
+  $('homeList').innerHTML = homes.map((h, i) => `<span class="home">${esc(h.nom)}${h.t ? '' : ' <small>calcul…</small>'}<button type="button" data-unhome="${i}" aria-label="Retirer ${esc(h.nom)}">×</button></span>`).join('');
+  $('hMaxWrap').hidden = !ready().length;
+  const v = +$('hMax').value;
+  $('hOut').textContent = v >= 120 ? 'sans limite' : `${v} min`;
+}
+
+const frDate = iso =>new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
 
 let toastTimer;
 function toast(text) {
@@ -96,6 +134,10 @@ function auto(c) {
   else if (!c.mspNear || c.mspNear[1] >= 8) pro.push('Aucune maison de santé recensée à moins de 8 km');
   else if (c.mspNear[1] <= 5) con.push(`Maison de santé à environ ${c.mspNear[1]} km (${c.mspNear[2]})`);
   if (!c.ph) con.push('Pas de pharmacie recensée dans la commune');
+  const x = EX[c.code] || {};
+  if (x.m === 'totalité') con.push('Zone de montagne : routes parfois difficiles l’hiver, trajets plus longs que ceux affichés');
+  if (x.cl?.ath10) pro.push(`${plur(x.cl.ath10, 'club d’athlétisme', 'clubs d’athlétisme')} à moins de 10 km : patientèle de coureurs`);
+  if (x.v && !x.v.col && x.v.colD > 15) con.push(`Collège le plus proche à ${dec(x.v.colD)} km`);
   const pm = prix(c, 'm'), ref = PREF[c.d]?.m;
   if (pm && ref) {
     const d = Math.round((pm.p / ref - 1) * 100);
@@ -110,11 +152,12 @@ const list = (cls, items) => items.length ? `<ul class="${cls}">${items.map(i =>
 const map = L.map('map', { preferCanvas: true, zoomSnap: 0.5 });
 const tiles = (url, o) => L.tileLayer(url, o);
 const BASES = {
+  osm: () => [tiles('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' })],
   clair: () => [
     tiles('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19, attribution: 'Fond © Esri, HERE, Garmin, © OpenStreetMap' }),
     tiles('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19 }),
   ],
-  osm: () => [tiles('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png', { subdomains: 'abc', maxZoom: 19, attribution: '© OpenStreetMap France' })],
+  topo: () => [tiles('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { subdomains: 'abc', maxNativeZoom: 17, maxZoom: 19, attribution: '© OpenStreetMap, SRTM, style © OpenTopoMap (CC-BY-SA)' })],
   sat: () => [
     tiles('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
       { maxZoom: 19, attribution: 'Photographies aériennes © IGN' }),
@@ -123,13 +166,13 @@ const BASES = {
 };
 let baseLayer = null;
 function setBase(name) {
-  if (!BASES[name]) name = 'clair';
+  if (!BASES[name]) name = 'osm';
   baseLayer?.remove();
   baseLayer = L.layerGroup(BASES[name]()).addTo(map);
   $('base').value = name;
-  store('msp-base', name);
+  store('msp-fond', name);
 }
-setBase(stored('msp-base'));
+setBase(stored('msp-fond'));
 map.fitBounds(L.latLngBounds(DATA.communes.map(c => c.p)), { padding: [10, 10] });
 // bouton « voir tous les résultats » sous le zoom
 L.Control.Fit = L.Control.extend({
@@ -159,6 +202,27 @@ const layers = {
   lCh: hospLayer('CH'),
   lMsp: L.layerGroup(DATA.msp.map(m => L.marker([m[0], m[1]], { icon: divIcon('msp-icon', '+', 13) }).bindTooltip(esc(m[2])))),
 };
+
+// noms des grandes villes, au-dessus des badges d'hôpitaux et des points
+const EX = window.EXTRA?.c || {}, ex = c => EX[c.code] || {};
+map.createPane('labels').style.zIndex = 640;
+map.getPane('labels').style.pointerEvents = 'none';
+const cityLayer = L.layerGroup().addTo(map);
+function drawCities() {
+  cityLayer.clearLayers();
+  if (!$('lVilles').checked) return;
+  const z = map.getZoom(), minPop = z < 7 ? 150000 : z < 8 ? 60000 : z < 9 ? 25000 : 12000;
+  const bounds = map.getBounds().pad(0.1), placed = [];
+  for (const [nom, lat, lon, pop] of window.EXTRA?.villes || []) { // du plus peuplé au moins peuplé
+    if (pop < minPop || !bounds.contains([lat, lon])) continue;
+    const big = pop >= 100000, pt = map.latLngToContainerPoint([lat, lon]);
+    const w = nom.length * (big ? 10.5 : 7) / 2 + 6, h = big ? 11 : 9;
+    if (placed.some(b => Math.abs(b.x - pt.x) < b.w + w && Math.abs(b.y - pt.y) < b.h + h)) continue;
+    placed.push({ x: pt.x, y: pt.y, w, h });
+    L.marker([lat, lon], { pane: 'labels', interactive: false, keyboard: false,
+      icon: L.divIcon({ className: `city-label${big ? ' big' : ''}`, html: `<span>${esc(nom)}</span>`, iconSize: null }) }).addTo(cityLayer);
+  }
+}
 
 function bucket(c, mode, s) {
   if (mode === 'frr') return c.frr ? { part: 0, bpart: 0, benef: 1, socle: 2, plus: 3 }[c.frr] : null;
@@ -232,7 +296,7 @@ async function drawZones() {
 }
 
 // ---------- filtres et liste ----------
-const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false };
+const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false };
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
 const DEFAULTS = { tMax: '40', mgZ: 'ZIP,ZAC', mkZ: '', pop: '0-100000', dep: '', noMsp: true };
 let shown = 40, rows = [], selected = null;
@@ -245,7 +309,9 @@ function filtered() {
   const tMax = +$('tMax').value, zones = $('mgZ').value.split(','), dep = $('dep').value, noMsp = $('noMsp').checked;
   const kine = $('mkZ').value ? $('mkZ').value.split(',').map(Number) : null;
   const [lo, hi] = $('pop').value.split('-').map(Number), pmax = +$('prixMax').value || Infinity;
+  const hMax = +$('hMax').value < 120 && ready().length ? +$('hMax').value : null;
   return DATA.communes.filter(c =>
+    (!hMax || teamMax(c) <= hMax) && (!chips.athle || ex(c).cl?.ath10 > 0) &&
     (chips.chu ? (c.chu ? c.chu[1] : 999) : hopMin(c)) <= tMax && zones.includes(c.mg) && c.pop >= lo && c.pop < hi &&
     (pmax === Infinity || (prix(c, 'm')?.p ?? Infinity) <= pmax) &&
     (!dep || c.d === dep) && !(noMsp && c.msp.length) && !(chips.frr && !c.frr) && (!kine || kine.includes(c.mk)));
@@ -281,7 +347,7 @@ function drawList() {
       <span><strong>${picks.has(c.code) ? '★ ' : ''}${esc(c.n)}</strong>
         <span class="meta">${DEPS[c.d]} · ${nf(c.pop)} hab.</span>
         <span class="tags">${stTag(c.code)}<span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
-          <span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span>${prix(c, 'm') ? `<span class="tag" title="Prix médian des maisons">${dec(prix(c, 'm').p / 1000)} k€/m²</span>` : ''}</span>
+          <span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span>${prix(c, 'm') ? `<span class="tag" title="Prix médian des maisons">${dec(prix(c, 'm').p / 1000)} k€/m²</span>` : ''}${teamMax(c) != null ? `<span class="tag team" title="Trajet le plus long parmi vos domiciles">Équipe ≤ ${hm(teamMax(c))}</span>` : ''}${$('sort').value === 'ste' && ste(c) ? `<span class="tag team" title="En voiture, sans trafic">St-Étienne ${hm(ste(c)[0])}</span>` : ''}</span>
       </span>
     </button>${heart(c.code)}</li>`).join('') || `<li class="empty">${emptyText}</li>`;
   $('more').hidden = rows.length <= shown;
@@ -301,12 +367,14 @@ function activeFilters() {
   for (const [id, label] of [['pMg', 'médecins'], ['pMk', 'kinés'], ['pIde', 'infirmiers']])
     if ($(id).checked !== P_DEF[id]) out.push([`Score ${P_DEF[id] ? 'sans' : 'avec'} les ${label}`, () => { $(id).checked = P_DEF[id]; }]);
   if ($('prixMax').value) out.push([`Maison ≤ ${text('prixMax')}`, set('prixMax', '')]);
+  if (+$('hMax').value < 120 && ready().length) out.push([`≤ ${$('hMax').value} min de chacun`, () => { $('hMax').value = 120; drawHomes(); }]);
   return out;
 }
 function resetAll() {
   for (const [k, v] of Object.entries(DEFAULTS)) k === 'noMsp' ? ($(k).checked = v) : ($(k).value = v);
   for (const [k, v] of Object.entries(P_DEF)) $(k).checked = v;
   $('prixMax').value = '';
+  $('hMax').value = 120; drawHomes();
   Object.keys(chips).forEach(k => { chips[k] = false; });
   $('q').value = '';
   render();
@@ -318,7 +386,8 @@ function render(keepPage) {
   $('tOut').textContent = $('tMax').value;
   const sort = $('sort').value;
   const key = { score: r => -r.s, hop: r => hopMin(r.c), chu: r => r.c.chu ? r.c.chu[1] : 999, pop: r => -r.c.pop, name: () => 0,
-    prixm: r => prix(r.c, 'm')?.p ?? 1e9, prixt: r => prix(r.c, 't')?.p ?? 1e9 }[sort];
+    prixm: r => prix(r.c, 'm')?.p ?? 1e9, prixt: r => prix(r.c, 't')?.p ?? 1e9,
+    equipe: r => teamMax(r.c) ?? 0, ste: r => ste(r.c)?.[0] ?? 999, athle: r => -(ex(r.c).cl?.ath10 ?? 0) }[sort];
   rows = filtered().map(c => ({ c, s: sc(c) }));
   rows.sort(sort === 'name' ? (a, b) => a.c.n.localeCompare(b.c.n, 'fr') : (a, b) => key(a) - key(b) || b.s - a.s);
 
@@ -326,7 +395,8 @@ function render(keepPage) {
   const note = q ? ' · recherche dans toutes les communes' : overridden ? ' · autres filtres ignorés' : '';
   $('count').textContent = `${nf(rows.length)} commune${rows.length > 1 ? 's' : ''}${note}`;
   const changed = Object.entries(DEFAULTS).filter(([k, v]) => !['mgZ', 'mkZ'].includes(k) && (k === 'noMsp' ? $(k).checked : $(k).value) !== v).length +
-    Object.entries(P_DEF).filter(([k, v]) => $(k).checked !== v).length + ($('prixMax').value ? 1 : 0);
+    Object.entries(P_DEF).filter(([k, v]) => $(k).checked !== v).length + ($('prixMax').value ? 1 : 0) +
+    (+$('hMax').value < 120 && ready().length ? 1 : 0);
   $('nFiltres').textContent = changed;
   $('nFiltres').hidden = !changed;
   unfilters = overridden ? [] : activeFilters();
@@ -375,6 +445,123 @@ function immo(c) {
     <p class="sub">Prix médians des ventes enregistrées chez les notaires (DVF). Peu de locaux professionnels se vendent : leur prix varie beaucoup. Pour une location ou des locaux communaux, voir la mairie.</p>`;
 }
 
+// ---------- rubriques complémentaires de la fiche ----------
+const AGE = window.EXTRA?.age || {}, AGE_AN = window.EXTRA?.ageAnnee ?? '';
+const medianOf = xs => { const s = xs.filter(x => x != null).sort((a, b) => a - b); return s.length ? s[s.length >> 1] : null; };
+const REV_DEP = {};
+for (const d of Object.keys(DEPS)) REV_DEP[d] = medianOf(DATA.communes.filter(c => c.d === d).map(c => EX[c.code]?.r?.med));
+const AURA = ['01', '07', '26', '38', '42', '43', '69', '73', '74'];
+const plur = (n, one, many) => `${nf(n)} ${n > 1 ? many : one}`;
+
+function equipe(c) {
+  const st = ste(c);
+  const steTile = STE ? `<div class="tile t-ste">Jusqu’à ${esc(STE.nom)}<b>${st ? hm(st[0]) : '—'}</b>${st ? `${nf(st[1])} km · ` : ''}<a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${c.p}&destination=${STE.p}" title="Itinéraire Google Maps, avec le trafic">itinéraire</a></div>` : '';
+  return `<h3>Trajets en voiture <small class="h-sub">sans trafic</small></h3><div class="tiles">${steTile}${homes.map(h =>
+    `<div class="tile">Depuis ${esc(h.nom)}<b>${h.t ? hm(h.t[c.code]) : 'calcul…'}</b></div>`).join('')}</div>
+    ${homes.length ? '' : '<p class="sub">Ajoutez la commune de chaque associé dans « Plus de filtres » pour voir aussi le trajet depuis chez vous.</p>'}`;
+}
+
+function soignants(c) {
+  const s = ex(c).s;
+  if (!s) return '';
+  const age = AGE[c.d] || {}, row = (label, here, around, a) => `<tr><th scope="row">${label}</th><td>${nf(here)}</td><td>${nf(around)}</td>
+    <td>${a ? `${a.p60} %` : '—'}</td></tr>`;
+  const old = c.amg ? Math.round((1 - c.amg60 / c.amg) * 100) : null;
+  return `<h3>Soignants déjà installés</h3>
+    <table class="mini"><thead><tr><th></th><th>Dans la commune</th><th>À 10 km</th><th title="Part des libéraux de 60 ans et plus dans le département (Ameli ${AGE_AN})">60 ans et + (dép.)</th></tr></thead><tbody>
+      ${row('Généralistes', s.mg, s.mg10, age.mg)}${row('Kinés', s.mk, s.mk10, age.mk)}${row('Podologues', s.po, s.po10, age.po)}${row('Infirmiers', s.ide, s.ide10, age.ide)}
+    </tbody></table>
+    <p class="sub">${old != null && old >= 1 ? `Ici, ${old} % de l’accès aux généralistes repose sur des médecins de 60 ans et plus. ` : ''}Dans le département, ${age.mk ? `${age.mk.p55} % des kinés libéraux ont 55 ans ou plus et ${age.mk.m40} % moins de 40 ans` : 'âge des kinés non disponible'}.
+    Spécialistes dans la commune : ${s.mpr ? plur(s.mpr, 'médecin MPR', 'médecins MPR') : 'aucun médecin MPR'}, ${s.rhu ? plur(s.rhu, 'rhumatologue', 'rhumatologues') : 'aucun rhumatologue'}, ${s.orth ? plur(s.orth, 'chirurgien orthopédiste', 'chirurgiens orthopédistes') : 'aucun chirurgien orthopédiste'}.</p>`;
+}
+
+function sport(c) {
+  const x = ex(c), cl = x.cl, e = x.e;
+  if (!cl) return '';
+  const athV = cl.athV?.length ? cl.athV.map(([n, k, d]) => `${esc(n)}${k > 1 ? ` (${k})` : ''} · ${dec(d)} km`).join(' ; ') : '';
+  return `<h3>Course à pied et sport</h3>
+    <div class="tiles">
+      <div class="tile t-run">Clubs d’athlétisme (FFA)<b>${nf(cl.ath)} ici · ${nf(cl.ath10)} à 10 km</b>${athV ? `<span class="extra">${athV}</span>` : 'aucun à 10 km'}</div>
+      <div class="tile t-run">Triathlon · course d’orientation<b>${nf(cl.tri10)} · ${nf(cl.co)}</b>clubs triathlon à 10 km · clubs CO ici</div>
+      <div class="tile">Tous sports confondus<b>${plur(cl.tot, 'club', 'clubs')} ici</b>${nf(cl.tot10)} à 10 km</div>
+      <div class="tile">Équipements à 10 km<b>${plur(e.ath10, 'piste d’athlé', 'pistes d’athlé')}</b>${plur(e.parc10, 'parcours sportif', 'parcours sportifs')}, ${plur(e.fit10, 'salle de remise en forme', 'salles de remise en forme')}, ${plur(e.pisc10, 'piscine', 'piscines')}</div>
+    </div>
+    ${x.run?.length ? `<p class="sub"><b>Pistes et parcours à moins de 15 km :</b></p><ul class="runs">${x.run.map(([nom, type, ville, d]) =>
+      `<li><b>${esc(type)}</b> · ${esc(nom)}, ${esc(ville)} <span class="meta">· ${dec(d)} km</span></li>`).join('')}</ul>` : ''}
+    <div class="actions" style="margin-top:6px">
+      <a class="btn" target="_blank" rel="noopener" href="https://www.athle.fr/trouver-un-club/${c.d}/">Clubs FFA du département</a>
+      <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent(`club course à pied trail running ${c.n} ${c.cp}`)}">Clubs running et trail autour</a>
+    </div>
+    <p class="sub">Clubs affiliés aux fédérations en 2023 (ministère des Sports) ; les groupes de running sans fédération n’y figurent pas.</p>`;
+}
+
+function vie(c) {
+  const x = ex(c), v = x.v, p = x.p, r = x.r;
+  if (!v) return '';
+  const refRev = REV_DEP[c.d];
+  return `<h3>Vivre sur place</h3><div class="tiles">
+      <div class="tile">Écoles<b>${v.ec ? plur(v.ec, 'école', 'écoles') : 'Aucune'}</b>${v.col ? plur(v.col, 'collège', 'collèges') + ' dans la commune' : `collège à ${dec(v.colD)} km`}<br>lycée ${v.lyc ? 'dans la commune' : v.lycD != null ? `à ${dec(v.lycD)} km` : '—'}</div>
+      <div class="tile">Gare la plus proche<b>${v.gare ? `${dec(v.gare[1])} km` : '—'}</b>${v.gare ? `${esc(v.gare[0].toLowerCase().replace(/(^|[\s-])\S/g, m => m.toUpperCase()))}, gare ${v.gare[2]}` : ''}</div>
+      <div class="tile">Commerces<b>${v.sup ? plur(v.sup, 'supermarché', 'supermarchés') : `Supermarché à ${dec(v.supD)} km`}</b>${plur(v.boul, 'boulangerie', 'boulangeries')}</div>
+      <div class="tile">Population (2022)<b>${p ? `${p.p60} % de 60 ans et +` : '—'}</b>${p ? `dont ${p.p75} % de 75 ans et + · ${p.p014} % de moins de 15 ans<br>${p.evo == null ? '' : `${p.evo > 0 ? '+' : ''}${dec(p.evo)} % par an depuis 2016`}` : ''}</div>
+      <div class="tile">Niveau de vie médian (2021)<b>${r?.med ? eur(r.med) : '—'}</b>${r?.med && refRev ? `${r.med >= refRev ? 'au-dessus' : 'en dessous'} des communes de la carte du département (${eur(refRev)})` : ''}${r?.pauv != null ? `<br>taux de pauvreté ${dec(r.pauv)} %` : ''}</div>
+      <div class="tile ${x.m ? 't-mont' : ''}">Montagne<b>${x.m ? (x.m === 'totalité' ? 'Zone de montagne' : 'En partie en montagne') : 'Non'}</b>${x.m ? 'routes parfois enneigées : trajets d’hiver plus longs. Fond « Relief et cols » dans les calques.' : 'hors loi Montagne'}</div>
+    </div>
+    ${x.cpts?.length ? `<p class="sub"><b>CPTS les plus proches</b> (siège) : ${x.cpts.map(([n, v2, d]) => `${esc(n)} à ${esc(v2.toLowerCase().replace(/(^|[\s-])\S/g, m => m.toUpperCase()))}, ${dec(d)} km`).join(' ; ')}. La CPTS est l’interlocuteur pour savoir si un projet existe déjà.</p>` : ''}`;
+}
+
+// simulateur des aides publiques, d'après les montants de la page « Métiers et aides »
+function aides(c) {
+  return `<details class="simu" id="simu"><summary>Estimer les aides pour notre équipe</summary>
+    <div class="simu-in">
+      <label class="field">Médecins (1re installation)<input type="number" min="0" max="10" value="2" data-simu="mg"></label>
+      <label class="field">Kinés<input type="number" min="0" max="10" value="1" data-simu="mk"></label>
+      <label class="field">Infirmiers<input type="number" min="0" max="10" value="0" data-simu="ide"></label>
+      <label class="field">Bénéfice annuel par associé<input type="number" min="0" step="5000" value="60000" data-simu="ben"></label>
+    </div>
+    <div id="simuOut">${simu(c, { mg: 2, mk: 1, ide: 0, ben: 60000 })}</div></details>`;
+}
+function simu(c, n) {
+  const lines = [], add = (label, v, note) => lines.push([label, v, note]);
+  add('Aide de l’ARS au démarrage de la maison de santé', 50000, 'au plus, une seule fois, si le projet de santé est validé');
+  if (c.mg === 'ZIP' || c.mg === 'ZAC') add(`Aide à la 1re installation : ${n.mg} médecin${n.mg > 1 ? 's' : ''} en ${c.mg}`, n.mg * (c.mg === 'ZIP' ? 10000 : 5000), `${c.mg === 'ZIP' ? '10 000' : '5 000'} € chacun`);
+  if (c.mk === 1) add(`Contrat d’aide kiné (zone très sous-dotée) × ${n.mk}`, n.mk * 34000, '34 000 € (49 000 € en reprise de cabinet)');
+  if (c.ide === 1) add(`Contrat d’aide infirmier (zone très sous-dotée) × ${n.ide}`, n.ide * 27500, 'jusqu’à 27 500 € (37 500 € selon le contrat)');
+  const total = lines.reduce((s, l) => s + l[1], 0);
+  const people = n.mg + n.mk + n.ide;
+  const frr = c.frr && c.frr !== 'part' && c.frr !== 'bpart';
+  const frrPart = c.frr === 'part' || c.frr === 'bpart';
+  return `<table class="mini"><tbody>${lines.map(([l, v, note]) => `<tr><td>${l}<br><span class="meta">${note}</span></td><td class="num">${eur(v)}</td></tr>`).join('')}
+      <tr class="tot"><td>Total des aides directes</td><td class="num">${eur(total)}</td></tr></tbody></table>
+    ${frr || frrPart ? `<p class="sub"><b>Impôts (FRR${c.frr === 'plus' ? '+' : ''})</b> : bénéfices non imposés 5 ans, puis imposés à 25, 50 et 75 % : environ <b>${eur(n.ben * 6.5)}</b> de bénéfice exonéré par associé sur 8 ans, soit ${eur(n.ben * 6.5 * people)} pour ${plur(people, 'associé', 'associés')}${frrPart ? ' (commune classée en partie : selon l’adresse du cabinet)' : ''}. L’impôt économisé dépend de la tranche de chacun.</p>` : '<p class="sub">Commune non classée FRR : pas d’exonération d’impôt sur les bénéfices.</p>'}
+    <p class="sub">${AURA.includes(c.d) ? 'La Région peut aussi financer l’immobilier (jusqu’à 250 000 € en zone déficitaire, à confirmer).' : 'Hors Auvergne-Rhône-Alpes : les montants régionaux peuvent différer, voir l’ARS concernée.'} Estimation indicative, à faire confirmer par l’ARS et la CPAM.</p>`;
+}
+
+// liens vers les annonces (locaux, terrains, maisons)
+function annonces(c) {
+  const loc = encodeURIComponent(`${c.n}_${c.cp}`), g = q => `https://www.google.com/search?q=${encodeURIComponent(`${q} ${c.n} ${c.cp}`)}`;
+  return `<h3>Locaux et terrains à vendre ou à louer</h3><div class="actions" style="margin-top:6px">
+      <a class="btn" target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?category=13&locations=${loc}">Bureaux et commerces</a>
+      <a class="btn" target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?category=9&locations=${loc}&real_estate_type=3">Terrains</a>
+      <a class="btn" target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?category=9&locations=${loc}&real_estate_type=1">Maisons</a>
+      <a class="btn" target="_blank" rel="noopener" href="${g('local professionnel médical à louer')}">Local médical (recherche web)</a>
+    </div>`;
+}
+
+// page imprimable pour la visite : questions à poser et place pour noter
+function visite(c) {
+  const qs = ['Y a-t-il déjà un projet de maison ou de pôle de santé (mairie, communauté de communes, CPTS) ?',
+    'Des locaux sont-ils disponibles ou prévus ? Surface, loyer, accessibilité, parking ?',
+    'La commune ou l’intercommunalité peut-elle aider (locaux, travaux, exonération de CFE et de taxe foncière) ?',
+    'Combien de généralistes, kinés et infirmiers exercent vraiment ? Départs à la retraite prévus ?',
+    'Logement pour les soignants et leur famille ? Écoles, crèche, emploi des conjoints ?',
+    'Délai d’attente actuel pour un médecin traitant, un kiné ?',
+    'Liens avec l’hôpital, le laboratoire, la pharmacie, l’EHPAD, les clubs de sport ?'];
+  return `<section class="print-only visit"><h3>Visite du ……/……/………… · avec ……………………………</h3>
+    <ol>${qs.map(q => `<li>${q}<div class="lines"></div></li>`).join('')}</ol>
+    <h3>Impressions générales</h3><div class="lines big"></div></section>`;
+}
+
 const stepper = i => `<button class="icon-btn" data-step="-1" aria-label="Commune précédente de la liste" ${i <= 0 ? 'disabled' : ''}>‹</button>
   <span>${i >= 0 ? `${nf(i + 1)} sur ${nf(rows.length)} dans la liste` : 'hors de la liste filtrée'}</span>
   <button class="icon-btn" data-step="1" aria-label="Commune suivante de la liste" ${i < 0 || i >= rows.length - 1 ? 'disabled' : ''}>›</button>
@@ -413,7 +600,13 @@ function select(c, { move = false } = {}) {
       ${pick ? `<div class="note"><b>Mon avis : ${esc(pick.titre)}</b>${list('pros', pick.pros)}${list('cons', pick.cons)}<b>À demander :</b> ${esc(pick.ask)}</div>` : ''}
       <h3>Avantages</h3>${list('pros', a.pro)}
       <h3>Inconvénients</h3>${list('cons', a.con)}
+      ${equipe(c)}
+      ${soignants(c)}
+      ${sport(c)}
+      ${vie(c)}
       ${immo(c)}
+      ${annonces(c)}
+      ${aides(c)}
       ${near.length ? `<h3>Autres communes candidates autour</h3><ul class="near">${near.map(({ o, d }) => {
         const s = sc(o);
         return `<li><button data-code="${o.code}"><span class="sc b${scBucket(s)}">${s}</span><span class="grow"><strong>${esc(o.n)}</strong>
@@ -439,10 +632,11 @@ function select(c, { move = false } = {}) {
         <a class="btn" target="_blank" rel="noopener" href="https://www.insee.fr/fr/statistiques/2011101?geo=COM-${c.code}" title="Âges, logements, emploi : dossier complet de l'Insee">Dossier Insee</a>
         <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${c.p}">Google Maps</a>
       </div>
+      ${visite(c)}
     </div>
     <div class="pfoot">${route(c.ch, 'CH')}${route(c.chu, 'CHU')}
       <button class="btn" data-copylink="${c.code}">Copier le lien</button>
-      <button class="btn" data-print>Imprimer</button></div>`;
+      <button class="btn" data-print title="Fiche complète avec les questions à poser et de la place pour noter">Fiche de visite</button></div>`;
   $('panel').hidden = false;
   $('panel').querySelector('.pbody').scrollTop = 0;
   $('carte').classList.add('has-panel');
@@ -575,6 +769,17 @@ function compare() {
         ${row('Population à 8 km', c => nf(c.bassin), c => c.bassin, 'max')}
         ${row('Maison de santé', c => c.msp.length ? 'Déjà sur place' : c.mspNear ? `à ${c.mspNear[1]} km (${esc(c.mspNear[2])})` : '—')}
         ${row('Pharmacies', c => c.ph)}
+        ${STE ? row(`Jusqu’à ${STE.nom}`, c => ste(c) ? `${hm(ste(c)[0])}<br><span class="meta">${nf(ste(c)[1])} km</span>` : '—', c => ste(c)?.[0], 'min') : ''}
+        ${homes.length ? row('Trajet le plus long de l’équipe', c => hm(teamMax(c)), c => teamMax(c), 'min') : ''}
+        ${row('Kinés à 10 km', c => nf(ex(c).s?.mk10 ?? 0), c => ex(c).s?.mk10, 'min')}
+        ${row('Généralistes à 10 km', c => nf(ex(c).s?.mg10 ?? 0))}
+        ${row('Clubs d’athlé à 10 km', c => nf(ex(c).cl?.ath10 ?? 0), c => ex(c).cl?.ath10, 'max')}
+        ${row('Pistes d’athlé à 10 km', c => nf(ex(c).e?.ath10 ?? 0), c => ex(c).e?.ath10, 'max')}
+        ${row('Gare', c => ex(c).v?.gare ? `${dec(ex(c).v.gare[1])} km` : '—', c => ex(c).v?.gare?.[1], 'min')}
+        ${row('Collège', c => ex(c).v?.col ? 'Sur place' : ex(c).v ? `à ${dec(ex(c).v.colD)} km` : '—')}
+        ${row('60 ans et plus', c => ex(c).p ? `${ex(c).p.p60} %` : '—')}
+        ${row('Niveau de vie médian', c => ex(c).r?.med ? eur(ex(c).r.med) : '—')}
+        ${row('Montagne', c => ex(c).m ? (ex(c).m === 'totalité' ? 'Oui' : 'En partie') : 'Non')}
         ${row('Maison (prix médian)', c => prix(c, 'm') ? `${m2(prix(c, 'm'))}<br><span class="meta">≈ ${eur(prix(c, 'm').v)} pour ${prix(c, 'm').s} m²</span>` : '—', c => prix(c, 'm')?.p, 'min')}
         ${row('Appartement', c => m2(prix(c, 'a')), c => prix(c, 'a')?.p, 'min')}
         ${row('Local professionnel', c => m2(prix(c, 'l')), c => prix(c, 'l')?.p, 'min')}
@@ -599,11 +804,15 @@ function exportCsv() {
   const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const head = ['Commune', 'Code postal', 'Département', 'Habitants', 'Score', 'CH le plus proche', 'Minutes CH', 'CHU le plus proche', 'Minutes CHU',
     'Zonage médecins', 'Zonage kinés', 'Zonage infirmiers', 'FRR', 'Maison de santé',
-    'Maison €/m²', 'Appartement €/m²', 'Local pro €/m²', 'Terrain à bâtir €/m²', 'Statut', 'Notes'];
+    'Maison €/m²', 'Appartement €/m²', 'Local pro €/m²', 'Terrain à bâtir €/m²',
+    'Généralistes ici', 'Kinés ici', 'Kinés à 10 km', 'Podologues à 10 km', 'Clubs athlé à 10 km', 'Pistes athlé à 10 km',
+    'Gare (km)', 'Collège (km, 0 = sur place)', '60 ans et + (%)', 'Niveau de vie médian (€)', 'Montagne', 'Saint-Étienne (min)', 'Saint-Étienne (km)', 'Trajet max équipe (min)', 'Statut', 'Notes'];
   const lines = [...favs].map(code => byCode.get(code)).sort((a, b) => sc(b) - sc(a)).map(c => [
     c.n, c.cp, DEPS[c.d], c.pop, sc(c), c.ch && hopName(c.ch[0]), c.ch?.[1], c.chu && hopName(c.chu[0]), c.chu?.[1],
     c.mg, MK[c.mk], IDE[c.ide], FRR[c.frr] ?? 'Non', c.msp.length ? c.msp.join(', ') : c.mspNear ? `à ${c.mspNear[1]} km (${c.mspNear[2]})` : '',
-    ...['m', 'a', 'l', 't'].map(t => prix(c, t)?.p), STATUTS[noteOf(c.code).st], noteOf(c.code).txt]);
+    ...['m', 'a', 'l', 't'].map(t => prix(c, t)?.p),
+    ex(c).s?.mg, ex(c).s?.mk, ex(c).s?.mk10, ex(c).s?.po10, ex(c).cl?.ath10, ex(c).e?.ath10,
+    ex(c).v?.gare?.[1], ex(c).v ? (ex(c).v.col ? 0 : ex(c).v.colD) : '', ex(c).p?.p60, ex(c).r?.med, ex(c).m ?? 'non', ste(c)?.[0], ste(c)?.[1], teamMax(c) ?? '', STATUTS[noteOf(c.code).st], noteOf(c.code).txt]);
   download(`maison-de-sante-favoris-${today()}.csv`, '﻿' + [head, ...lines].map(l => l.map(cell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
   toast('Tableau exporté');
 }
@@ -715,6 +924,12 @@ function pages() {
     <li><a href="${SRC.finess}" target="_blank" rel="noopener">Répertoire FINESS</a> (novembre 2026) : hôpitaux, maisons de santé, pharmacies.</li>
     <li><a href="${SRC.frrList}" target="_blank" rel="noopener">Communes classées FRR et FRR+</a> (DGCL, juillet 2025).</li>
     <li><a href="https://www.data.gouv.fr/datasets/demandes-de-valeurs-foncieres-geolocalisees" target="_blank" rel="noopener">Demandes de valeurs foncières (DVF)</a>, ventes ${PYEARS} : prix médians au m² des maisons, appartements, locaux professionnels et terrains à bâtir. Seules les ventes d'un seul bien sont gardées (une maison avec ou sans garage, un local, un terrain à bâtir nu), et les prix aberrants sont écartés. Quand une commune a trop peu de ventes, le calcul inclut les communes à 5 puis 10 km : la fiche le précise. La surface d'un local est celle déclarée, sans l'état du bâtiment.</li>
+    <li><a href="https://www.insee.fr/fr/statistiques/8217525" target="_blank" rel="noopener">Base permanente des équipements 2025 (Insee)</a> : soignants libéraux installés (par adresse d’exercice), écoles, collèges, lycées, gares, supermarchés, équipements sportifs.</li>
+    <li><a href="https://www.data.gouv.fr/datasets/donnees-geocodees-issues-du-recensement-des-licences-et-clubs-aupres-des-federations-sportives-agreees-par-le-ministere-charge-des-sports" target="_blank" rel="noopener">Clubs par fédération et par commune, 2023 (INJEP)</a> et <a href="https://equipements.sports.gouv.fr/" target="_blank" rel="noopener">Data ES (ministère des Sports)</a> pour les noms des pistes et parcours. Les clubs sans fédération n’y figurent pas.</li>
+    <li><a href="https://data.ameli.fr/" target="_blank" rel="noopener">Ameli, démographie des libéraux ${AGE_AN}</a> : âge des généralistes, kinés, podologues et infirmiers, par département (pas de chiffre public par commune).</li>
+    <li>Insee : recensement 2022 (âges de la population) et Filosofi 2021 (niveau de vie) ; Cerema : communes soumises à la loi Montagne ; FINESS : sièges des CPTS.</li>
+    <li>Trajets depuis vos domiciles : calculés à la demande par le service public de démonstration OSRM (routes OpenStreetMap, sans trafic). Seules les coordonnées du centre de la commune choisie lui sont envoyées ; la liste reste dans votre navigateur. Les trajets jusqu’à Saint-Étienne (hôtel de ville) sont calculés à l’avance de la même façon.</li>
+    <li>Les distances « à 10 km » et « à moins de 15 km » sont à vol d’oiseau.</li>
     <li>geo.api.gouv.fr pour les communes ; temps en voiture calculés avec OSRM sur les routes OpenStreetMap, <b>sans trafic, neige ni cols fermés</b>.</li></ul>
     <h2>Quelles communes sont sur la carte</h2>
     <p>Dans l’Ain, les Alpes-de-Haute-Provence, les Hautes-Alpes, l’Ardèche, la Côte-d’Or, la Drôme, l’Isère, la Loire, la Haute-Loire, la Lozère, le Rhône, la Saône-et-Loire, la Savoie, la Haute-Savoie et le Vaucluse : communes de 800 à 15 000 habitants, hors Métropole de Lyon et communes très denses, à 45 minutes au plus d’un hôpital de référence (liste choisie par moi, y compris des hôpitaux situés juste en dehors de la zone). La Mure et Villard-de-Lans, à 46 minutes, figurent aussi sur la carte. Les hôpitaux suisses ne sont pas comptés. L’hôpital de Voiron, rattaché au CHU de Grenoble, est compté comme CH. En montagne et en Lozère, beaucoup de villages ont moins de 800 habitants et n’apparaissent donc pas.</p>
@@ -747,6 +962,24 @@ $('tMax').addEventListener('input', render);
 $('q').addEventListener('input', render);
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter' && rows.length) goTo(rows[0].c.code); });
 $('more').addEventListener('click', () => { shown += 40; drawList(); });
+
+// recherche de la commune d'un associé (geo.api.gouv.fr)
+let homeTimer, homeSug = [];
+$('homeQ').addEventListener('input', () => {
+  clearTimeout(homeTimer);
+  const q = $('homeQ').value.trim();
+  if (q.length < 2) { $('homeSug').hidden = true; return; }
+  homeTimer = setTimeout(async () => {
+    try {
+      const isCp = /^\d{5}$/.test(q);
+      const res = await fetch(`https://geo.api.gouv.fr/communes?${isCp ? 'codePostal' : 'nom'}=${encodeURIComponent(q)}&fields=nom,code,centre,departement&boost=population&limit=6`);
+      homeSug = (await res.json()).filter(v => v.centre);
+      $('homeSug').innerHTML = homeSug.map((v, i) => `<li><button type="button" data-homeadd="${i}">${esc(v.nom)} <small>${esc(v.departement?.nom ?? '')}</small></button></li>`).join('') || '<li class="sub">Aucune commune trouvée</li>';
+      $('homeSug').hidden = false;
+    } catch { $('homeSug').hidden = true; }
+  }, 250);
+});
+$('hMax').addEventListener('input', () => { drawHomes(); render(); });
 $('dep').addEventListener('change', fitResults);
 $('base').addEventListener('change', e => setBase(e.target.value));
 $('importFile').addEventListener('change', e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; });
@@ -763,6 +996,12 @@ $('panel').addEventListener('input', e => {
     $('noteAt').textContent = at ? `enregistré le ${frDate(at)}` : 'gardé dans ce navigateur';
   }, 350);
 });
+$('panel').addEventListener('input', e => {
+  if (!e.target.dataset.simu || !selected) return;
+  const n = {};
+  $('panel').querySelectorAll('[data-simu]').forEach(i => { n[i.dataset.simu] = Math.max(0, +i.value || 0); });
+  $('simuOut').innerHTML = simu(byCode.get(selected), n);
+});
 $('panel').addEventListener('change', e => { if (e.target.id === 'noteTxt') { clearTimeout(noteTimer); setNote(e.target.dataset.code, { txt: e.target.value.trim() }); refresh(); } });
 $('switch').addEventListener('click', () => { setView($('carte').classList.contains('view-map') ? 'list' : 'map'); map.invalidateSize(); });
 map.on('zoomend', drawMap);
@@ -770,6 +1009,9 @@ map.on('zoomend', drawMap);
 const sizeHospitals = () => map.getContainer().classList.toggle('far', map.getZoom() < 8.5);
 map.on('zoomend', sizeHospitals);
 sizeHospitals();
+map.on('moveend', drawCities);
+$('lVilles').addEventListener('change', drawCities);
+drawCities();
 
 // survol d'un résultat : on le repère sur la carte
 $('list').addEventListener('mouseover', e => {
@@ -801,6 +1043,9 @@ document.addEventListener('click', e => {
   else if ('csv' in b.dataset) exportCsv();
   else if ('export' in b.dataset) exportData();
   else if ('import' in b.dataset) $('importFile').click();
+  else if (b.dataset.homeadd) { addHome(homeSug[+b.dataset.homeadd]); $('homeQ').value = ''; $('homeSug').hidden = true; }
+  else if (b.dataset.unhome) { homes.splice(+b.dataset.unhome, 1); saveHomes(); drawHomes(); render(); if (selected) select(byCode.get(selected)); }
+  else if ('fold' in b.dataset) { $('filtres').open = false; $('filtres').querySelector('summary').focus(); }
   else if ('intro' in b.dataset) { $('intro').hidden = true; store('msp-intro', '1'); }
 });
 
@@ -823,6 +1068,7 @@ $('q').addEventListener('keydown', e => { if (e.key === 'ArrowDown' && rows.leng
 window.addEventListener('beforeprint', () => document.querySelectorAll('#panel details').forEach(d => { d.open = true; }));
 
 if (mobile()) $('legend').open = false;
+drawHomes();
 render();
 if (!stored('msp-intro') && !location.hash) $('intro').hidden = false;
 
