@@ -8,20 +8,31 @@
 <title>Où monter notre maison de santé ?</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d4f5c'/%3E%3Cpath d='M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zm0 0v14m6-12v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cols" viewBox="0 0 24 24"><path d="M4 5h6v14H4zm10 0h6v14h-6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-case" viewBox="0 0 24 24"><path d="M3 8h18v11H3zm6 0V5h6v3m-3 4v4m-2-2h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6m0-10v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5M3 16l9 5 9-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5m11-5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
 <header class="top">
   <div class="brand">
     <span class="logo" aria-hidden="true"></span>
     <span><strong>Notre maison de santé</strong><small>15 départements · décembre 2026</small></span>
   </div>
   <nav id="tabs" aria-label="Sections">
-    <button data-tab="carte" class="on">Carte</button>
-    <button data-tab="reco">Mes pistes</button>
-    <button data-tab="comparer">Comparer <span class="pill" id="cmpN">0</span></button>
-    <button data-tab="metiers">Métiers &amp; aides</button>
-    <button data-tab="methode">Méthode</button>
+    <button data-tab="carte" class="on"><svg><use href="#i-map"/></svg>Carte</button>
+    <button data-tab="reco"><svg><use href="#i-star"/></svg>Mes pistes</button>
+    <button data-tab="comparer"><svg><use href="#i-cols"/></svg>Comparer <span class="pill" id="cmpN">0</span></button>
+    <button data-tab="metiers"><svg><use href="#i-case"/></svg>Métiers &amp; aides</button>
+    <button data-tab="methode"><svg><use href="#i-info"/></svg>Méthode</button>
   </nav>
 </header>
 
@@ -29,10 +40,15 @@
 <section id="carte" class="tab on view-map">
   <aside aria-label="Recherche et résultats">
     <div class="tools">
-      <input type="search" id="q" placeholder="Chercher une commune ou un code postal" aria-label="Chercher une commune ou un code postal" autocomplete="off">
+      <div class="search">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <input type="search" id="q" placeholder="Commune ou code postal" aria-label="Chercher une commune ou un code postal" autocomplete="off">
+        <kbd title="Raccourci clavier">/</kbd>
+      </div>
       <div class="chips" role="group" aria-label="Filtres rapides">
         <button class="chip" data-chip="reco" aria-pressed="false">★ Mes pistes</button>
         <button class="chip" data-chip="fav" aria-pressed="false">♥ Favoris</button>
+        <button class="chip" data-chip="suivi" aria-pressed="false">✎ Suivies</button>
         <button class="chip" data-chip="frr" aria-pressed="false">Impôts FRR</button>
         <button class="chip" data-chip="chu" aria-pressed="false">CHU à portée</button>
       </div>
@@ -55,12 +71,12 @@
         </label>
       </div>
       <details id="filtres">
-        <summary>Filtres et score <span class="pill" id="nFiltres" hidden></span></summary>
+        <summary>Plus de filtres et réglage du score <span class="pill" id="nFiltres" hidden></span></summary>
         <div class="fields">
           <label class="field wide">Hôpital à moins de <output id="tOut">40</output> min
             <input type="range" id="tMax" min="15" max="45" step="5" value="40">
           </label>
-          <label class="field wide">Taille
+          <label class="field">Taille
             <select id="pop">
               <option value="0-100000">Toutes</option>
               <option value="0-2000">Moins de 2 000 hab.</option>
@@ -68,19 +84,29 @@
               <option value="5000-100000">Plus de 5 000</option>
             </select>
           </label>
-          <label class="field wide">Département
-            <select id="dep"><option value="">Les 15 départements</option></select>
+          <label class="field">Département
+            <select id="dep"><option value="">Les 15</option></select>
+          </label>
+          <label class="field wide">Prix des maisons au plus
+            <select id="prixMax">
+              <option value="">Peu importe</option>
+              <option value="1800">1 800 €/m²</option>
+              <option value="2200">2 200 €/m²</option>
+              <option value="2600">2 600 €/m²</option>
+              <option value="3000">3 000 €/m²</option>
+              <option value="3500">3 500 €/m²</option>
+            </select>
           </label>
           <label class="check wide"><input type="checkbox" id="noMsp" checked> Masquer les communes qui ont déjà une maison de santé</label>
           <fieldset class="wide">
             <legend>Le score tient compte de</legend>
             <label class="check"><input type="checkbox" id="pMg" checked> Médecins</label>
             <label class="check"><input type="checkbox" id="pMk" checked> Kinés</label>
-            <label class="check"><input type="checkbox" id="pIde" checked> Infirmiers</label>
+            <label class="check"><input type="checkbox" id="pIde"> Infirmiers</label>
           </fieldset>
-          <button type="button" class="link wide" id="reset">Réinitialiser les filtres</button>
         </div>
       </details>
+      <div id="active" class="active" hidden></div>
       <div class="listhead">
         <span id="count" aria-live="polite"></span>
         <select id="sort" aria-label="Trier par">
@@ -88,6 +114,9 @@
           <option value="hop">Hôpital le plus proche</option>
           <option value="chu">CHU le plus proche</option>
           <option value="pop">Plus peuplées</option>
+          <option value="prixm">Maisons les moins chères</option>
+          <option value="prixt">Terrains les moins chers</option>
+          <option value="name">Ordre alphabétique</option>
         </select>
       </div>
     </div>
@@ -97,24 +126,46 @@
 
   <div id="mapwrap">
     <div id="map"></div>
+    <div id="intro" class="intro" hidden>
+      <b>Comment s’en servir</b>
+      <ol>
+        <li>Filtrez à gauche : zonages, temps d’accès à l’hôpital, taille.</li>
+        <li>Cliquez un point (ou une ligne) pour ouvrir la fiche de la commune.</li>
+        <li>Touchez ♥ pour la garder, notez où vous en êtes (à appeler, visitée…), puis comparez et partagez.</li>
+      </ol>
+      <p class="sub">Astuce : <kbd>/</kbd> pour chercher, <kbd>↑</kbd> <kbd>↓</kbd> pour passer d’une commune à l’autre.</p>
+      <button class="primary" data-intro>C’est parti</button>
+    </div>
     <details id="legend" open>
-      <summary>Légende</summary>
-      <select id="zone" aria-label="Carte de zonage en fond">
-        <option value="">Carte de zonage : aucune</option>
-        <option value="mg">Carte de zonage : médecins</option>
-        <option value="mk">Carte de zonage : kinés</option>
-        <option value="ide">Carte de zonage : infirmiers</option>
-      </select>
-      <select id="colorBy" aria-label="Couleur des points">
-        <option value="score">Points : score global</option>
-        <option value="frr">Points : classement FRR</option>
-      </select>
+      <summary><svg aria-hidden="true"><use href="#i-layers"/></svg>Calques et légende</summary>
+      <label class="field">Fond de carte
+        <select id="base">
+          <option value="clair">Plan épuré</option>
+          <option value="osm">Plan détaillé</option>
+          <option value="sat">Vue aérienne (IGN)</option>
+        </select>
+      </label>
+      <label class="field">Zonage en aplat
+        <select id="zone">
+          <option value="">Aucun</option>
+          <option value="mg">Médecins</option>
+          <option value="mk">Kinés</option>
+          <option value="ide">Infirmiers</option>
+        </select>
+      </label>
+      <label class="field" id="colorByWrap">Couleur des points
+        <select id="colorBy">
+          <option value="score">Score global</option>
+          <option value="frr">Classement FRR</option>
+          <option value="prix">Prix des maisons</option>
+        </select>
+      </label>
       <div id="swatches"></div>
-      <label><input type="checkbox" id="lDots" checked> Communes candidates (points)</label>
-      <label><input type="checkbox" id="lChu" checked><span class="hosp chu">CHU</span> Hôpital universitaire</label>
-      <label><input type="checkbox" id="lCh" checked><span class="hosp ch">CH</span> Centre hospitalier</label>
-      <label><input type="checkbox" id="lMsp"><span class="msp-key">+</span> Maisons de santé existantes</label>
-      <div><span class="star-key">★</span> Mes pistes <span class="heart-key">♥</span> Vos favoris</div>
+      <label class="check"><input type="checkbox" id="lDots" checked> Communes candidates</label>
+      <label class="check"><input type="checkbox" id="lChu" checked><span class="hosp chu">CHU</span> Hôpital universitaire</label>
+      <label class="check"><input type="checkbox" id="lCh" checked><span class="hosp ch">CH</span> Centre hospitalier</label>
+      <label class="check"><input type="checkbox" id="lMsp"><span class="msp-key">+</span> Maisons de santé existantes</label>
+      <div class="keys"><span><span class="star-key">★</span> Mes pistes</span><span><span class="heart-key">♥</span> Vos favoris</span></div>
     </details>
     <article id="panel" hidden aria-label="Fiche de la commune"></article>
   </div>
@@ -127,11 +178,13 @@
 <section id="methode" class="tab doc"></section>
 </main>
 <div id="toast" role="status" hidden></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="data.js?v=5"></script>
-<script src="score.js?v=5"></script>
-<script src="content.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="data.js?v=6"></script>
+<script src="prix.js?v=6"></script>
+<script src="score.js?v=6"></script>
+<script src="content.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
