@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Où monter notre maison de santé ? Rhône-Alpes</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Où monter notre maison de santé ?</h1>
+    <p>Villages et petites villes de Rhône-Alpes à 45 min ou moins d'un hôpital. Données consultées en décembre 2026.</p>
+  </div>
+  <nav id="tabs">
+    <button data-tab="carte" class="on">Carte</button>
+    <button data-tab="reco">Mes recommandations</button>
+    <button data-tab="pdf">Le PDF vérifié</button>
+    <button data-tab="metiers">Métiers &amp; aides</button>
+    <button data-tab="methode">Méthode</button>
+  </nav>
+</header>
+
+<main>
+<section id="carte" class="tab on">
+  <aside>
+    <details id="filtres" open>
+      <summary>Filtres</summary>
+      <fieldset class="row">
+        <legend>Professions qui comptent dans le score</legend>
+        <label><input type="checkbox" id="pMg" checked> Médecins généralistes</label>
+        <label><input type="checkbox" id="pMk" checked> Kinés</label>
+        <label><input type="checkbox" id="pIde" checked> Infirmiers</label>
+      </fieldset>
+      <label class="field">Hôpital à moins de <output id="tOut">40</output> min
+        <input type="range" id="tMax" min="15" max="45" step="5" value="40">
+      </label>
+      <label class="field">Type d'hôpital
+        <select id="hType"><option value="any">CH (ville moyenne) ou CHU</option><option value="chu">CHU seulement</option></select>
+      </label>
+      <label class="field">Zonage médecins
+        <select id="mgZ">
+          <option value="ZIP,ZAC">Aidées (ZIP + ZAC)</option>
+          <option value="ZIP">Prioritaires seulement (ZIP)</option>
+          <option value="ZIP,ZAC,HZ">Toutes</option>
+        </select>
+      </label>
+      <label class="field">Taille de la commune
+        <select id="pop">
+          <option value="0-100000">Toutes</option>
+          <option value="0-2000">Village (moins de 2 000 hab.)</option>
+          <option value="2000-5000">Gros bourg (2 000 à 5 000)</option>
+          <option value="5000-100000">Petite ville (plus de 5 000)</option>
+        </select>
+      </label>
+      <label class="field">Département
+        <select id="dep"><option value="">Les 8 départements</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="noMsp" checked> Masquer les communes qui ont déjà une maison de santé</label>
+      <label class="field">Colorer la carte selon
+        <select id="colorBy">
+          <option value="score">Score global</option>
+          <option value="mg">Zonage médecins</option>
+          <option value="mk">Zonage kinés</option>
+          <option value="ide">Zonage infirmiers</option>
+        </select>
+      </label>
+      <div class="row">
+        <label><input type="checkbox" id="lHop" checked> <span class="key hop">H</span> Hôpitaux</label>
+        <label><input type="checkbox" id="lMsp"> <span class="key msp">+</span> Maisons de santé existantes</label>
+      </div>
+    </details>
+    <div id="legend"></div>
+    <input type="search" id="q" placeholder="Chercher une commune (ignore les filtres)" aria-label="Chercher une commune">
+    <p id="count"></p>
+    <ol id="list"></ol>
+  </aside>
+  <div id="mapwrap">
+    <div id="map"></div>
+    <article id="panel" hidden></article>
+  </div>
+</section>
+
+<section id="reco" class="tab doc"></section>
+<section id="pdf" class="tab doc"></section>
+<section id="metiers" class="tab doc"></section>
+<section id="methode" class="tab doc"></section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="data.js"></script>
+<script src="score.js"></script>
+<script src="content.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
