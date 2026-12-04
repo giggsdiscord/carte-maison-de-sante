@@ -124,7 +124,7 @@ let zoneLayer = null, zonePolys = null;
 function loadZones() {
   return window.ZONES ? Promise.resolve() : new Promise((ok, ko) => {
     const s = document.createElement('script');
-    s.src = 'zones.js?v=4';
+    s.src = 'zones.js?v=5';
     s.onload = ok;
     s.onerror = () => { s.remove(); ko(); };
     document.head.append(s);
@@ -389,25 +389,26 @@ function pages() {
   };
   const frrTop = DATA.communes.filter(c => c.frr && c.mg === 'ZIP' && !c.msp.length && !picks.has(c.code))
     .map(c => ({ c, s: score(c, { mg: 1, mk: 1, ide: 1 }).s })).sort((a, b) => b.s - a.s).slice(0, 8);
-  const hopMin = c => Math.min(c.ch?.[1] ?? 999, c.chu?.[1] ?? 999);
-  const nouveaux = NOUVEAUX.flatMap(d => DATA.communes
-    .filter(c => c.d === d && c.mg === 'ZIP' && !c.msp.length && c.ph > 0 && hopMin(c) <= 40)
-    .map(c => ({ c, s: score(c, { mg: 1, mk: 1, ide: 1 }).s })).sort((a, b) => b.s - a.s).slice(0, 3));
+  const cards = (g, nouveaux) => `<div class="cards">${PICKS.filter(p => p.g === g && NOUVEAUX.includes(byCode.get(p.code).d) === nouveaux).map(card).join('')}</div>`;
   const table = list => `<div class="scroll"><table><thead><tr><th>Commune</th><th>Score</th><th>Département</th><th>CH</th><th>CHU</th><th>Favori</th></tr></thead><tbody>
       ${list.map(({ c, s }) => `<tr><td><button class="link" data-code="${c.code}">${esc(c.n)}</button></td><td>${s}</td><td>${DEPS[c.d]}</td><td>${min(c.ch)}</td><td>${min(c.chu)}</td><td>${heart(c.code)}</td></tr>`).join('')}
     </tbody></table></div>`;
   $('reco').innerHTML = `<h2>Les pistes à appeler en premier</h2>
-    <p>Zone prioritaire pour les médecins, pas de maison de santé recensée dans la commune, et mes recherches web n’y ont repéré ni maison ni pôle de santé. Une recherche web ne remplace pas un appel à la mairie. L'ordre ci-dessous tient compte de ces vérifications, pas seulement du score. Ces fiches rédigées portent sur l’Ain, l’Ardèche, la Drôme, l’Isère, la Loire, le Rhône et les deux Savoie.</p>
-    <div class="cards">${PICKS.filter(p => p.g === 'A').map(card).join('')}</div>
+    <p>Zone prioritaire pour les médecins, pas de maison de santé recensée dans la commune, et mes recherches web n’y ont repéré ni maison ni pôle de santé. Une recherche web ne remplace pas un appel à la mairie. L'ordre ci-dessous tient compte de ces vérifications, pas seulement du score.</p>
+    <h3 class="region">Ain, Ardèche, Drôme, Isère, Loire, Rhône et Savoies</h3>
+    ${cards('A', false)}
+    <h3 class="region">Bourgogne, Haute-Loire, Lozère, Vaucluse et Alpes du Sud</h3>
+    <p>Recherches plus rapides que pour les premières communes : ne rien avoir trouvé ne prouve pas qu’il n’existe rien. En Côte-d’Or et Saône-et-Loire, les zonages kinés et infirmiers manquent.</p>
+    ${cards('A', true)}
     <h2>Bons chiffres, mais quelqu'un est déjà là</h2>
     <p>À envisager si vous préférez rejoindre ou renforcer une structure plutôt qu'en créer une.</p>
-    <div class="cards">${PICKS.filter(p => p.g === 'B').map(card).join('')}</div>
+    <h3 class="region">Ain, Ardèche, Drôme, Isère, Loire, Rhône et Savoies</h3>
+    ${cards('B', false)}
+    <h3 class="region">Bourgogne, Haute-Loire, Lozère, Vaucluse et Alpes du Sud</h3>
+    ${cards('B', true)}
     <h2>Prioritaires et classées FRR : l'avantage fiscal en plus</h2>
     <p>Sélection automatique (ZIP, FRR, pas de maison de santé dans la commune). Je n'ai <b>pas</b> vérifié ces communes par des recherches web, et leur CHU est souvent loin.</p>
     ${table(frrTop)}
-    <h2>Côte-d’Or, Saône-et-Loire, Haute-Loire, Lozère, Vaucluse et Alpes</h2>
-    <p>Sélection automatique : jusqu’à 3 communes par département, en zone prioritaire, avec pharmacie, sans maison de santé sur place et à 40 min au plus d’un hôpital. <b>Non vérifiées</b> par des recherches web. En Côte-d’Or et Saône-et-Loire, les zonages kinés et infirmiers manquent presque partout.</p>
-    ${table(nouveaux)}
     <h2>Deux autres communes à regarder</h2>
     <p>En zone complémentaire (ZAC) pour les médecins, sans maison de santé dans la commune :</p>
     <div class="actions"><button data-code="74123">Faverges-Seythenex</button><button data-code="74037">Boëge</button></div>`;

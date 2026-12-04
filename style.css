@@ -192,3 +192,5 @@ thead th{background:var(--brand-soft)}
   #panel{position:fixed;top:auto;left:0;right:0;bottom:0;width:auto;max-height:76dvh;border-radius:18px 18px 0 0}
   .tiles{grid-template-columns:1fr 1fr}
 }
+
+.doc h3.region{margin:18px 0 8px;color:var(--brand)}
