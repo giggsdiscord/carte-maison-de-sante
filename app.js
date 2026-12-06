@@ -1198,9 +1198,19 @@ function setView(view) {
   $('switch').textContent = view === 'map' ? 'Voir la liste' : 'Voir la carte';
 }
 
+// depuis l'onglet Équipe, la fiche s'ouvre par-dessus l'onglet, sans passer à la carte
+const panelHome = $('panel').parentNode;
+function panelOut(on) {
+  const p = $('panel');
+  if (on === p.classList.contains('eq')) return;
+  p.classList.toggle('eq', on);
+  (on ? document.querySelector('main') : panelHome).append(p);
+}
+
 function goTo(code) {
   const c = byCode.get(code);
   if (!c) return;
+  if ($('equipe').classList.contains('on')) { panelOut(true); select(c); return; }
   tab('carte');
   setView('map');
   select(c, { move: true });
@@ -1232,6 +1242,11 @@ function tab(name) {
   });
   document.querySelector('[data-navmore]').classList.toggle('on', ['metiers', 'methode'].includes(name));
   $('moreMenu').hidden = true;
+  if (name !== 'equipe' && $('panel').classList.contains('eq')) {
+    panelOut(false);
+    if (name !== 'carte' || !selected) closePanel();
+    else setTimeout(() => select(byCode.get(selected), { move: true }));
+  }
   if (name !== 'discussion') discSeen = null;
   if (name === 'carte') map.invalidateSize();
   else $(name).scrollTop = 0;
