@@ -351,7 +351,7 @@ const zoneRenderer = L.svg({ pane: 'eqzones' });
 const eqZoneLayer = L.layerGroup().addTo(map), zDraftLayer = L.layerGroup().addTo(map);
 let zShow = stored('msp-zshow') !== '0', zNeed = stored('msp-zneed') || 'tous', zScore = stored('msp-zscore') !== '0';
 const zDraft = { lvl: 'adore', kind: 'cercle', centre: null, rayon: 20, nom: '' };
-let zTrace = null, zSug = [], zDone = false, zPan = false, zPen = null; // tracé à main levée : points, terminé, carte déplaçable, trait en cours
+let zTrace = null, zSug = [], zDone = false, zPan = false, zPen = null, zMode = 'libre'; // zMode : 'libre' (main levée) ou 'points' (coin par coin) // tracé à main levée : points, terminé, carte déplaçable, trait en cours
 const kmBetween = (a, b) => { const k = Math.PI / 180, x = (b[1] - a[1]) * k * Math.cos((a[0] + b[0]) / 2 * k), y = (b[0] - a[0]) * k; return Math.hypot(x, y) * 6371; };
 function inPoly([la, lo], pts) {
   let ins = false;
@@ -404,16 +404,22 @@ function drawDraft() {
   const st = { ...zStyle(Eq.me?.couleur || '#0d4f5c', zDraft.lvl), dashArray: '4 4', weight: 2.5 };
   if (zTrace) {
     if (zTrace.length > 1) (zDone ? L.polygon(zTrace, { ...st, dashArray: null, weight: 3 }) : L.polyline(zTrace, { ...st, dashArray: null, weight: 3.5, fill: false })).addTo(zDraftLayer);
+    if (zMode === 'points' && !zDone) zTrace.forEach((p, i) => L.circleMarker(p, { renderer: zoneRenderer, interactive: false, radius: i === 0 && zTrace.length > 2 ? 8 : 5,
+      color: '#10222b', weight: 2, fillColor: i === 0 && zTrace.length > 2 ? '#0a7a3f' : '#fff', fillOpacity: 1 }).addTo(zDraftLayer));
   } else if (zDraft.centre && !$('zpanel').hidden) L.circle([zDraft.centre.lat, zDraft.centre.lon], { ...st, radius: zDraft.rayon * 1000 }).addTo(zDraftLayer);
 }
-const zPicking = () => !!zTrace || (!$('zpanel').hidden && zView === 'ajout' && zDraft.kind !== 'forme');
+const zPicking = () => !!zTrace || (!$('zpanel').hidden && zView === 'ajout' && zDraft.kind === 'cercle');
 let zLast = 0;
 // clic sur la carte (ou sur un point) pendant que « Nos zones » est ouvert : centre du cercle ou coin de la forme
 function zClick(ll, c) {
   if (Date.now() - zLast < 120) return;
   zLast = Date.now();
   const p = c ? c.p : [ll.lat, ll.lng];
-  if (zTrace) return; // le tracé se fait au doigt ou à la souris (voir plus bas)
+  if (zTrace) { // main levée : tout se fait au doigt (voir plus bas) ; point par point : chaque clic pose un coin
+    if (zMode !== 'points' || zDone) return;
+    if (zTrace.length > 2 && map.latLngToContainerPoint(zTrace[0]).distanceTo(map.latLngToContainerPoint(p)) < 20) { zDone = true; drawDraft(); zBar(); return; }
+    zTrace.push([+p[0].toFixed(5), +p[1].toFixed(5)]); drawDraft(); zBar(); return;
+  }
   if (!c) { // commune candidate la plus proche, pour donner un nom au point
     let best = null, d = 6;
     for (const o of DATA.communes) { const k = kmBetween(p, o.p); if (k < d) { d = k; best = o; } }
@@ -436,15 +442,16 @@ function zFinish() {
   zSave({ nom: zDraft.nom || 'Zone dessinée', niveau: zDraft.lvl, pts });
 }
 // ---------- tracé à main levée : on dessine le contour d'un seul trait ----------
-function zStartTrace() {
-  zTrace = []; zDone = false; zPan = false; zPen = null;
+function zStartTrace(mode) {
+  zMode = mode; zTrace = []; zDone = false; zPan = false; zPen = null;
   $('zpanel').hidden = true; closePanel(); map.closePopup();
-  map.dragging.disable(); map.getContainer().classList.add('drawing');
+  if (mode === 'libre') { map.dragging.disable(); map.getContainer().classList.add('drawing'); }
+  else map.getContainer().classList.add('pointing');
   zBar(); drawDraft();
 }
 function zStopTrace() {
   zTrace = null; zDone = false; zPan = false; zPen = null;
-  map.dragging.enable(); map.getContainer().classList.remove('drawing');
+  map.dragging.enable(); map.getContainer().classList.remove('drawing', 'pointing');
   zBar(); drawDraft();
 }
 function zSetPan(on) {
@@ -459,7 +466,7 @@ const zThin = pts => pts.length <= 200 ? pts : pts.filter((_, i) => i % Math.cei
   const el = map.getContainer();
   const ll = e => { const p = map.mouseEventToLatLng(e); return [+p.lat.toFixed(5), +p.lng.toFixed(5)]; };
   el.addEventListener('pointerdown', e => {
-    if (!zTrace || zDone || zPan || e.target.closest('.leaflet-control, .zbar')) return;
+    if (!zTrace || zMode !== 'libre' || zDone || zPan || e.target.closest('.leaflet-control, .zbar')) return;
     if (!e.isPrimary) { zPen = null; zTrace = []; drawDraft(); return; } // deux doigts : on laisse zoomer
     e.preventDefault(); e.stopPropagation();
     try { el.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
@@ -504,6 +511,19 @@ function zBar() {
   $('zbar').hidden = !zTrace;
   if (!zTrace) return;
   const lvl = `<span class="tag z-${zDraft.lvl}">${NIVEAUX[zDraft.lvl]}</span>`;
+  const n = zTrace.length;
+  if (zMode === 'points') {
+    $('zbar').innerHTML = zDone
+      ? `<div class="zbar-t"><b>✓ Zone fermée ${lvl}</b><span>${n} points. Elle vous convient ?</span></div>
+        <div class="zbar-b"><button type="button" data-ztrace="cancel">Annuler</button><button type="button" data-ztrace="reopen">↶ Modifier</button>
+        <button type="button" class="primary" data-ztrace="done">✓ Enregistrer</button></div>`
+      : `<div class="zbar-t"><b>📍 Point par point ${lvl}</b><span>${n === 0 ? 'Touchez la carte pour poser le premier point. Vous pouvez déplacer et zoomer la carte entre deux points.'
+          : n < 3 ? `${n} point${n > 1 ? 's' : ''} posé${n > 1 ? 's' : ''}, encore ${3 - n} au moins.` : `${n} points. Touchez le point vert ou « Terminer » pour fermer la zone.`}</span></div>
+        <div class="zbar-b"><button type="button" data-ztrace="cancel">Annuler</button>
+        <button type="button" data-ztrace="undo" ${n ? '' : 'disabled'}>↶ Retour</button>
+        <button type="button" class="primary" data-ztrace="close" ${n > 2 ? '' : 'disabled'}>✓ Terminer</button></div>`;
+    return;
+  }
   $('zbar').innerHTML = zDone
     ? `<div class="zbar-t"><b>✓ Zone dessinée ${lvl}</b><span>Elle vous convient ?</span></div>
       <div class="zbar-b"><button type="button" data-ztrace="cancel">Annuler</button><button type="button" data-ztrace="redo">↺ Recommencer</button>
@@ -530,7 +550,7 @@ function zPanel() {
   if (zView === 'zone' && !z) zView = 'liste';
 
   if (zView === 'ajout') {
-    const ctr = zDraft.centre, cercle = zDraft.kind !== 'forme';
+    const ctr = zDraft.centre, cercle = zDraft.kind === 'cercle';
     el.innerHTML = `<header>${back}${close}</header>
       <h3>Nouvelle zone</h3>
       <p class="zstep"><span>1</span>Votre envie pour cet endroit</p>
@@ -538,7 +558,8 @@ function zPanel() {
       <p class="zstep"><span>2</span>Sa forme</p>
       <div class="zkind" role="group" aria-label="Forme">
         <button type="button" data-zkind="cercle" aria-pressed="${cercle}"><b>◯ Cercle</b><small>autour d’une commune</small></button>
-        <button type="button" data-zkind="forme" aria-pressed="${!cercle}"><b>✏️ À main levée</b><small>dessinez le contour</small></button></div>
+        <button type="button" data-zkind="forme" aria-pressed="${zDraft.kind === 'forme'}"><b>✏️ À main levée</b><small>d’un seul trait</small></button>
+        <button type="button" data-zkind="points" aria-pressed="${zDraft.kind === 'points'}"><b>📍 Point par point</b><small>coin par coin</small></button></div>
       ${cercle ? `<p class="zstep"><span>3</span>Le centre et la taille</p>
         <div class="zadd">
           <input type="search" id="zQ" placeholder="Chercher une commune…" autocomplete="off" aria-label="Centre de la zone">
@@ -551,8 +572,11 @@ function zPanel() {
       : `<p class="zstep"><span>3</span>Le tracé</p>
         <div class="zadd">
           <input type="text" id="zNom" maxlength="80" value="${esc(zDraft.nom || '')}" placeholder="Nom (facultatif) : « Vallée de l’Arve »…" aria-label="Nom de la zone">
-          <p class="sub">Cadrez d’abord la carte sur la région voulue. Ensuite, le panneau se range et vous dessinez le tour de la zone d’un seul trait, au doigt ou à la souris. Vous pourrez recommencer avant d’enregistrer.</p>
-          <button type="button" class="primary big" data-ztrace="start">✏️ Commencer à dessiner</button>
+          ${zDraft.kind === 'points'
+            ? `<p class="sub">Le panneau se range, puis chaque toucher sur la carte pose un coin de la zone. « ↶ Retour » retire le dernier point ; touchez le premier point (en vert) ou « Terminer » pour fermer. Vous pouvez déplacer et zoomer la carte entre deux points.</p>
+          <button type="button" class="primary big" data-ztrace="start">📍 Commencer à poser les points</button>`
+            : `<p class="sub">Cadrez d’abord la carte sur la région voulue. Ensuite, le panneau se range et vous dessinez le tour de la zone d’un seul trait, au doigt ou à la souris. Vous pourrez recommencer avant d’enregistrer.</p>
+          <button type="button" class="primary big" data-ztrace="start">✏️ Commencer à dessiner</button>`}
         </div>`}`;
     return;
   }
@@ -562,7 +586,7 @@ function zPanel() {
     el.innerHTML = `<header>${back}${close}</header>
       <h3 class="zh">${dot(z.user_id)}${esc(z.nom)}</h3>
       <p class="sub">Tracée par <b>${esc(mem(z.user_id).nom)}</b> le ${frDate(z.cree)} · <span class="tag z-${z.niveau}">${NIVEAUX[z.niveau]}</span><br>
-        ${z.pts ? 'dessinée à main levée' : `cercle de ${z.rayon} km`} · ${plur(n, 'commune candidate', 'communes candidates')} dedans</p>
+        ${z.pts ? 'forme dessinée' : `cercle de ${z.rayon} km`} · ${plur(n, 'commune candidate', 'communes candidates')} dedans</p>
       ${mine ? `<div class="seg zlvl" role="group" aria-label="Changer l’envie">${Object.entries(NIVEAUX).map(([k, v]) => `<button type="button" class="z-${k}" data-zsetlvl="${k}" aria-pressed="${z.niveau === k}">${v}</button>`).join('')}</div>` : ''}
       <div class="actions"><button type="button" data-zfit="${z.id}">Voir sur la carte</button>${mine ? `<button type="button" class="danger" data-zdel="${z.id}">Supprimer</button>` : ''}</div>
       <h4>💬 Commentaires ${cm.length ? `<small>${cm.length}</small>` : ''}</h4>
@@ -637,6 +661,8 @@ const QUICK = ['reco', 'fav', 'suivi', 'eq', 'accord', 'msg']; // filtres rapide
 const CHIP_LABEL = { reco: '★ Pistes suggérées', fav: '♥ Favoris', suivi: '✎ Suivies', eq: '♥ Équipe', accord: '♥ Tous d’accord', msg: '💬 Discutées' };
 const accord = code => Eq.membres.size > 1 && teamFavs(code).length === Eq.membres.size;
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
+const T_NOLIMIT = 50; // curseur tout à droite : pas de limite de temps jusqu'à l'hôpital
+const tLimit = () => +$('tMax').value >= T_NOLIMIT ? Infinity : +$('tMax').value;
 const DEFAULTS = { tMax: '40', mgZ: 'ZIP,ZAC', mkZ: '', pop: '0-100000', dep: '', noMsp: true };
 let shown = 40, rows = [], selected = null;
 
@@ -646,7 +672,7 @@ function filtered() {
   if (QUICK.some(k => chips[k])) return DATA.communes.filter(c =>
     (chips.reco && picks.has(c.code)) || (chips.fav && favs.has(c.code)) || (chips.suivi && notes[c.code]) ||
     (chips.eq && teamFavs(c.code).length) || (chips.accord && accord(c.code)) || (chips.msg && Eq.comm.has(c.code)));
-  const tMax = +$('tMax').value, zones = $('mgZ').value.split(','), dep = $('dep').value, noMsp = $('noMsp').checked;
+  const tMax = tLimit(), zones = $('mgZ').value.split(','), dep = $('dep').value, noMsp = $('noMsp').checked;
   const kine = $('mkZ').value ? $('mkZ').value.split(',').map(Number) : null;
   const [lo, hi] = $('pop').value.split('-').map(Number), pmax = +$('prixMax').value || Infinity;
   const hMax = +$('hMax').value < 120 && ready().length ? +$('hMax').value : null;
@@ -707,7 +733,7 @@ function activeFilters() {
   const out = [], text = id => $(id).selectedOptions[0].text, set = (id, v) => () => { $(id).value = v; };
   if ($('mgZ').value !== DEFAULTS.mgZ) out.push([`Médecins : ${text('mgZ')}`, set('mgZ', DEFAULTS.mgZ)]);
   if ($('mkZ').value) out.push([`Kinés : ${text('mkZ')}`, set('mkZ', '')]);
-  if ($('tMax').value !== DEFAULTS.tMax) out.push([`${chips.chu ? 'CHU' : 'Hôpital'} ≤ ${$('tMax').value} min`, set('tMax', DEFAULTS.tMax)]);
+  if ($('tMax').value !== DEFAULTS.tMax) out.push([tLimit() === Infinity ? `${chips.chu ? 'CHU' : 'Hôpital'} : sans limite` : `${chips.chu ? 'CHU' : 'Hôpital'} ≤ ${$('tMax').value} min`, set('tMax', DEFAULTS.tMax)]);
   if ($('pop').value !== DEFAULTS.pop) out.push([text('pop'), set('pop', DEFAULTS.pop)]);
   if ($('dep').value) out.push([text('dep'), set('dep', '')]);
   if (!$('noMsp').checked) out.push(['Avec maisons de santé existantes', () => { $('noMsp').checked = true; }]);
@@ -730,7 +756,8 @@ function resetAll() {
 
 function render(keepPage) {
   if (keepPage !== true) shown = 40;
-  $('tOut').textContent = $('tMax').value;
+  $('tOut').textContent = tLimit() === Infinity ? 'sans limite' : `${$('tMax').value} min au plus`;
+  $('tLab').textContent = chips.chu ? 'CHU' : 'Hôpital (CH ou CHU)';
   const sort = $('sort').value;
   const key = { score: r => -r.s, hop: r => hopMin(r.c), chu: r => r.c.chu ? r.c.chu[1] : 999, pop: r => -r.c.pop, name: () => 0,
     prixm: r => prix(r.c, 'm')?.p ?? 1e9, prixt: r => prix(r.c, 't')?.p ?? 1e9,
@@ -1568,9 +1595,12 @@ document.addEventListener('click', e => {
   }
   else if (b.dataset.ztrace) {
     const a = b.dataset.ztrace;
-    if (a === 'start') { zDraft.nom = $('zNom')?.value.trim() || ''; zStartTrace(); }
+    if (a === 'start') { zDraft.nom = $('zNom')?.value.trim() || ''; zStartTrace(zDraft.kind === 'points' ? 'points' : 'libre'); }
     else if (a === 'done') zFinish();
     else if (a === 'redo') { zTrace = []; zDone = false; zSetPan(false); drawDraft(); }
+    else if (a === 'undo') { zTrace.pop(); zDone = false; drawDraft(); zBar(); }
+    else if (a === 'close' && zTrace.length > 2) { zDone = true; drawDraft(); zBar(); }
+    else if (a === 'reopen') { zDone = false; drawDraft(); zBar(); }
     else if (a === 'pan') zSetPan(true);
     else if (a === 'draw') zSetPan(false);
     else if (a === 'cancel') { zStopTrace(); $('zpanel').hidden = false; zPanel(); }
@@ -1674,6 +1704,10 @@ document.addEventListener('keydown', e => {
     else if (!$('moreMenu').hidden) $('moreMenu').hidden = true;
     else if (!$('panel').hidden) closePanel();
     return;
+  }
+  if (zTrace && zMode === 'points' && !typing) { // point par point : Retour arrière ou Ctrl+Z retire, Entrée ferme
+    if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); zTrace.pop(); zDone = false; drawDraft(); zBar(); return; }
+    if (e.key === 'Enter' && zTrace.length > 2) { e.preventDefault(); zDone ? zFinish() : (zDone = true, drawDraft(), zBar()); return; }
   }
   if (typing || e.ctrlKey || e.metaKey || e.altKey || !$('carte').classList.contains('on') || el.closest('#map')) return;
   if (e.key === '/') { e.preventDefault(); if (mobile()) setView('list'); $('q').focus(); }
