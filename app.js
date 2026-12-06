@@ -329,6 +329,8 @@ async function drawZones() {
 // ---------- filtres et liste ----------
 const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false, eq: false, accord: false };
 // communes aimées par tous les membres (au moins deux)
+const QUICK = ['reco', 'fav', 'suivi', 'eq', 'accord']; // filtres rapides qui remplacent tous les autres
+const CHIP_LABEL = { reco: '★ Mes pistes', fav: '♥ Favoris', suivi: '✎ Suivies', eq: '♥ Équipe', accord: '♥ Tous d’accord' };
 const accord = code => Eq.membres.size > 1 && teamFavs(code).length === Eq.membres.size;
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
 const DEFAULTS = { tMax: '40', mgZ: 'ZIP,ZAC', mkZ: '', pop: '0-100000', dep: '', noMsp: true };
@@ -374,7 +376,11 @@ function drawMap() {
 function drawList() {
   const emptyText = chips.fav ? 'Aucun favori pour l’instant. Touchez ♥ sur une commune.'
     : chips.suivi ? 'Aucune commune suivie. Ouvrez une fiche et choisissez « À étudier », « À appeler »…'
+    : chips.accord ? 'Aucune commune n’est encore aimée par tous les membres.'
+    : chips.eq ? 'Personne dans l’équipe n’a encore mis de favori.'
     : 'Aucune commune ne correspond. Élargissez les filtres.';
+  const quickOn = QUICK.some(k => chips[k]) && !$('q').value.trim();
+  const emptyBtn = quickOn ? ' <button type="button" class="primary" data-unquick>Retirer le filtre</button>' : '';
   $('list').innerHTML = rows.slice(0, shown).map(({ c, s }) => `<li data-row="${c.code}" class="${selected === c.code ? 'sel' : ''}${noteOf(c.code).st === 'ecarte' ? ' dim' : ''}">
     <button class="row" data-code="${c.code}">
       <span class="sc b${scBucket(s)}" title="Score sur 100">${s}</span>
@@ -383,7 +389,7 @@ function drawList() {
         <span class="tags">${Eq.me ? (Eq.avis.get(c.code) || []).filter(a => a.fav).map(a => dot(a.user_id)).join('') : ''}${stTag(c.code)}<span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
           <span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span>${prix(c, 'm') ? `<span class="tag" title="Prix médian des maisons">${dec(prix(c, 'm').p / 1000)} k€/m²</span>` : ''}${teamMax(c) != null ? `<span class="tag team" title="Trajet le plus long parmi vos domiciles">Équipe ≤ ${hm(teamMax(c))}</span>` : ''}${$('sort').value === 'ste' && ste(c) ? `<span class="tag team" title="En voiture, sans trafic">St-Étienne ${hm(ste(c)[0])}</span>` : ''}</span>
       </span>
-    </button>${heart(c.code)}</li>`).join('') || `<li class="empty">${emptyText}</li>`;
+    </button>${heart(c.code)}</li>`).join('') || `<li class="empty">${emptyText}${emptyBtn}</li>`;
   $('more').hidden = rows.length <= shown;
   if (rows.length > shown) $('more').textContent = `Afficher plus (${nf(rows.length - shown)} restantes)`;
 }
@@ -433,7 +439,8 @@ function render(keepPage) {
     (+$('hMax').value < 120 && ready().length ? 1 : 0);
   $('nFiltres').textContent = changed;
   $('nFiltres').hidden = !changed;
-  unfilters = overridden ? [] : activeFilters();
+  const quick = QUICK.filter(k => chips[k]);
+  unfilters = q ? [] : quick.length ? quick.map(k => [`Seulement ${CHIP_LABEL[k]}`, () => { chips[k] = false; }]) : activeFilters();
   $('active').innerHTML = unfilters.map(([label], i) => `<button type="button" data-unfilter="${i}" title="Retirer ce filtre">${esc(label)}</button>`).join('') +
     (unfilters.length > 1 ? '<button type="button" class="clear" data-unfilter="all">Tout effacer</button>' : '');
   $('active').hidden = !unfilters.length;
@@ -668,7 +675,7 @@ function acct() {
   b.classList.toggle('on', !!Eq.me);
   document.querySelectorAll('[data-chip="eq"],[data-chip="accord"]').forEach(x => { x.hidden = !Eq.me; });
 }
-Eq.onChange = () => { acct(); if (typeof rows !== 'undefined') { refresh(); drawEqBox(); if ($('equipe').classList.contains('on')) equipeTab(); } };
+Eq.onChange = () => { acct(); if (!Eq.me) { chips.eq = chips.accord = false; } if (typeof rows !== 'undefined') { refresh(); drawEqBox(); if ($('equipe').classList.contains('on')) equipeTab(); } };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Eq.me) Eq.refresh().catch(() => {}); });
 setInterval(() => { if (!document.hidden && Eq.me) Eq.refresh().catch(() => {}); }, 60000);
 
@@ -942,11 +949,12 @@ async function importData(file) {
     for (const [code, v] of Object.entries(data.notes || {})) {
       if (!byCode.has(code) || !v || typeof v !== 'object') continue;
       const st = STATUTS[v.st] ? v.st : undefined, txt = typeof v.txt === 'string' && v.txt ? v.txt : undefined;
-      if (!st && !txt) continue;
-      notes[code] = { st, txt, at: typeof v.at === 'string' ? v.at : today() };
+      if (!st && !txt && !v.e) continue;
+      notes[code] = { st, txt, e: Number.isInteger(v.e) && v.e >= 1 && v.e <= 5 ? v.e : undefined, at: typeof v.at === 'string' ? v.at : today() };
       n++;
     }
     saveFavs(); saveNotes(); render(); compare();
+    if (Eq.me) new Set([...favs, ...Object.keys(notes)]).forEach(pushMine);
     if (selected) select(byCode.get(selected));
     toast(n ? 'Sauvegarde restaurée' : 'Rien à restaurer dans ce fichier');
   } catch {
@@ -1139,6 +1147,7 @@ document.addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.fav) toggleFav(b.dataset.fav);
   else if (b.dataset.star != null && selected) { const v = +b.dataset.star; setNote(selected, { e: v === noteOf(selected).e ? 0 : v }); drawEqBox(); }
+  else if ('unquick' in b.dataset) { QUICK.forEach(k => { chips[k] = false; }); render(); }
   else if (b.dataset.profil) {
     $('lgNom').value = b.dataset.profil; $('lgWho').textContent = b.dataset.profil; $('lgErr').textContent = '';
     document.querySelectorAll('.profil').forEach(x => x.setAttribute('aria-pressed', x === b));
@@ -1146,10 +1155,10 @@ document.addEventListener('click', e => {
   }
   else if ('logout' in b.dataset) { Eq.logout(); toast('Déconnecté'); }
   else if (b.dataset.uncomment) Eq.uncomment(b.dataset.uncomment).catch(() => toast('Suppression impossible'));
-  else if (b.dataset.chipGo) { Object.keys(chips).forEach(k => { chips[k] = false; }); chips[b.dataset.chipGo] = true; $('q').value = ''; tab('carte'); render(); }
+  else if (b.dataset.chipGo) { Object.keys(chips).forEach(k => { chips[k] = false; }); chips[b.dataset.chipGo] = true; $('q').value = ''; tab('carte'); render(); if (!rows.length && mobile()) setView('list'); }
   else if (b.dataset.tab) tab(b.dataset.tab);
   else if (b.dataset.code) goTo(b.dataset.code);
-  else if (b.dataset.chip) { chips[b.dataset.chip] = !chips[b.dataset.chip]; $('q').value = ''; render(); }
+  else if (b.dataset.chip) { chips[b.dataset.chip] = !chips[b.dataset.chip]; $('q').value = ''; render(); if (!rows.length && mobile()) setView('list'); }
   else if (b.dataset.step) step(+b.dataset.step);
   else if (b.dataset.st) setStatus(selected, b.dataset.st);
   else if (b.dataset.unfilter) {
@@ -1227,7 +1236,7 @@ function fromHash() {
   const [key, value] = location.hash.slice(1).split('=');
   if (key === 'c' && byCode.has(value)) goTo(value);
   if (key === 'favs' && value) {
-    value.split(',').filter(c => byCode.has(c)).forEach(c => favs.add(c));
+    value.split(',').filter(c => byCode.has(c)).forEach(c => { favs.add(c); pushMine(c); });
     saveFavs();
     history.replaceState(null, '', location.pathname + location.search);
     render();
