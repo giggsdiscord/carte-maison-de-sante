@@ -524,3 +524,56 @@ nav button .long{margin-left:-2px}
   .zpanel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:58%}
   .zbar{top:8px;left:8px;right:8px;transform:none;width:auto}
 }
+
+/* ---------- zones : panneau en étapes, barre de dessin lisible ---------- */
+.zbar{flex-direction:column;align-items:stretch;gap:8px;width:min(520px,calc(100% - 24px));padding:12px 14px;background:#fff;color:var(--ink);border:2px solid var(--brand)}
+.zbar-t{display:flex;flex-direction:column;gap:2px;line-height:1.4}
+.zbar-t b{font-size:14px;display:flex;align-items:center;gap:6px}
+.zbar-t span{color:var(--soft);font-size:12.5px}
+.zbar-b{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.zbar button{font-size:13px;padding:7px 12px;background:#fff;color:var(--ink);border:1px solid var(--line-2);font-weight:600}
+.zbar button:hover{background:var(--bg)}
+.zbar button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.zbar button.primary:hover{background:var(--brand-ink)}
+.leaflet-container.drawing{cursor:crosshair!important;touch-action:none}
+.leaflet-container.drawing .leaflet-interactive{cursor:crosshair!important}
+.zpanel h3{margin:6px 0 4px;font-size:16px}
+.zpanel .zh{display:flex;align-items:center;gap:6px}
+.zback{border:0;background:none;padding:4px 0;color:var(--brand-2);font-weight:600}
+.zback:hover{background:none;color:var(--brand)}
+.zstep{display:flex;align-items:center;gap:8px;margin:14px 0 6px;font-weight:700;font-size:13px}
+.zstep span{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--brand);color:#fff;font-size:11.5px;flex:none}
+.zlvl button{flex:1;font-size:12.5px;padding:6px 8px}
+.zkind{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.zkind button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:9px 11px;border-radius:10px;text-align:left;border-width:2px}
+.zkind button small{color:var(--soft);font-size:11.5px}
+.zkind button[aria-pressed="true"]{border-color:var(--brand);background:var(--brand-soft)}
+button.big{width:100%;padding:10px 12px;font-size:14px;margin-top:4px}
+button.danger{color:var(--bad);border-color:#f1c4c7}
+button.danger:hover{background:#fdf1f1;border-color:var(--bad)}
+.zctr{color:var(--soft)}
+.zctr b{color:var(--ink)}
+.zlist li{display:block}
+.zlist li>button{width:100%;display:flex;align-items:center;gap:6px;text-align:left;padding:8px 10px;border-radius:10px}
+.zlist li>button:hover{border-color:var(--brand-2);background:#f8fbfb}
+.zl-n{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chev{color:var(--faint);font-size:18px;line-height:1}
+.zset{margin-top:14px;border-top:1px solid var(--line);padding-top:4px}
+.zset summary{cursor:pointer;font-weight:600;color:var(--soft);padding:6px 0}
+.zpanel .eq-comm li.new{background:#fff4e8;border-radius:8px;padding:4px 6px}
+.zpanel h4 small{background:var(--brand-soft);color:var(--brand-ink);border-radius:99px;padding:0 6px;font-size:11px;text-transform:none;letter-spacing:0}
+.zpopup .leaflet-popup-content{margin:10px 10px 8px}
+.zpop{display:grid;gap:5px;min-width:200px;font-size:13px}
+.zpop button{display:flex;align-items:center;gap:6px;text-align:left;padding:6px 8px;font-size:13px}
+.zpop button span{flex:1;display:flex;flex-direction:column;font-weight:600}
+.zpop small{font-weight:400;color:var(--soft);font-size:11.5px}
+button.tag.place.zone{background:#efe8f8;color:#4b2a7a}
+@media (max-width:760px){
+  .zbar{left:8px;right:8px;width:auto;top:8px}
+  .zbar-b button{flex:1}
+}
+.zbar{z-index:1050}
+@media (max-width:760px){
+  .zbar{top:auto;bottom:10px}
+  #carte:has(.zbar:not([hidden])) #switch,#carte:has(.zbar:not([hidden])) .m-search{display:none}
+}

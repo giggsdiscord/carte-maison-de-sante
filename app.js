@@ -350,8 +350,8 @@ map.getPane('eqzones').style.pointerEvents = 'none';
 const zoneRenderer = L.svg({ pane: 'eqzones' });
 const eqZoneLayer = L.layerGroup().addTo(map), zDraftLayer = L.layerGroup().addTo(map);
 let zShow = stored('msp-zshow') !== '0', zNeed = stored('msp-zneed') || 'tous', zScore = stored('msp-zscore') !== '0';
-const zDraft = { lvl: 'adore', centre: null, rayon: 20 };
-let zTrace = null, zSug = [];
+const zDraft = { lvl: 'adore', kind: 'cercle', centre: null, rayon: 20, nom: '' };
+let zTrace = null, zSug = [], zDone = false, zPan = false, zPen = null; // tracé à main levée : points, terminé, carte déplaçable, trait en cours
 const kmBetween = (a, b) => { const k = Math.PI / 180, x = (b[1] - a[1]) * k * Math.cos((a[0] + b[0]) / 2 * k), y = (b[0] - a[0]) * k; return Math.hypot(x, y) * 6371; };
 function inPoly([la, lo], pts) {
   let ins = false;
@@ -392,86 +392,217 @@ const zStyle = (col, lvl) => ({ renderer: zoneRenderer, interactive: false, colo
 const zShape = (z, style) => z.pts ? L.polygon(z.pts, style) : L.circle([z.lat, z.lon], { ...style, radius: z.rayon * 1000 });
 function drawEqZones() {
   eqZoneLayer.clearLayers();
-  if (zShow && Eq.me) for (const z of Eq.zones) zShape(z, zStyle(mem(z.user_id).couleur, z.niveau)).addTo(eqZoneLayer);
+  if (!zShow || !Eq.me) return;
+  for (const z of Eq.zones) {
+    const st = zStyle(mem(z.user_id).couleur, z.niveau), on = zView === 'zone' && zOpenId === z.id && !$('zpanel').hidden;
+    zShape(z, on ? { ...st, weight: 4.5, fillOpacity: st.fillOpacity + .12 } : st).addTo(eqZoneLayer);
+  }
 }
 // brouillon : cercle ou forme en cours, en pointillés
 function drawDraft() {
   zDraftLayer.clearLayers();
   const st = { ...zStyle(Eq.me?.couleur || '#0d4f5c', zDraft.lvl), dashArray: '4 4', weight: 2.5 };
   if (zTrace) {
-    if (zTrace.length) (zTrace.length > 2 ? L.polygon(zTrace, st) : L.polyline(zTrace, st)).addTo(zDraftLayer);
-    zTrace.forEach(p => L.circleMarker(p, { renderer: zoneRenderer, radius: 4, color: '#10222b', weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(zDraftLayer));
+    if (zTrace.length > 1) (zDone ? L.polygon(zTrace, { ...st, dashArray: null, weight: 3 }) : L.polyline(zTrace, { ...st, dashArray: null, weight: 3.5, fill: false })).addTo(zDraftLayer);
   } else if (zDraft.centre && !$('zpanel').hidden) L.circle([zDraft.centre.lat, zDraft.centre.lon], { ...st, radius: zDraft.rayon * 1000 }).addTo(zDraftLayer);
 }
-const zPicking = () => !!zTrace || !$('zpanel').hidden;
+const zPicking = () => !!zTrace || (!$('zpanel').hidden && zView === 'ajout' && zDraft.kind !== 'forme');
 let zLast = 0;
 // clic sur la carte (ou sur un point) pendant que « Nos zones » est ouvert : centre du cercle ou coin de la forme
 function zClick(ll, c) {
   if (Date.now() - zLast < 120) return;
   zLast = Date.now();
   const p = c ? c.p : [ll.lat, ll.lng];
-  if (zTrace) { zTrace.push([+p[0].toFixed(5), +p[1].toFixed(5)]); drawDraft(); zBar(); return; }
+  if (zTrace) return; // le tracé se fait au doigt ou à la souris (voir plus bas)
   if (!c) { // commune candidate la plus proche, pour donner un nom au point
     let best = null, d = 6;
     for (const o of DATA.communes) { const k = kmBetween(p, o.p); if (k < d) { d = k; best = o; } }
     c = best;
   }
   zDraft.centre = { lat: +p[0].toFixed(5), lon: +p[1].toFixed(5), nom: c ? c.n : 'Point choisi' };
-  zPanel(); drawDraft();
+  zPanel(); drawDraft(); zFitDraft();
+}
+// montre tout le cercle en cours, à côté du panneau
+function zFitDraft() {
+  const c = zDraft.centre;
+  if (!c) return;
+  const k = zDraft.rayon / 111.2, w = k / Math.cos(c.lat * Math.PI / 180);
+  map.fitBounds([[c.lat - k, c.lon - w], [c.lat + k, c.lon + w]], mobile() ? { paddingTopLeft: [20, 60], paddingBottomRight: [20, map.getSize().y * .6] } : { paddingTopLeft: [480, 40], paddingBottomRight: [40, 40] });
+}
+function zFinish() {
+  if (!zTrace || !zDone) return;
+  const pts = zTrace;
+  zStopTrace(); $('zpanel').hidden = false; zView = 'liste';
+  zSave({ nom: zDraft.nom || 'Zone dessinée', niveau: zDraft.lvl, pts });
+}
+// ---------- tracé à main levée : on dessine le contour d'un seul trait ----------
+function zStartTrace() {
+  zTrace = []; zDone = false; zPan = false; zPen = null;
+  $('zpanel').hidden = true; closePanel(); map.closePopup();
+  map.dragging.disable(); map.getContainer().classList.add('drawing');
+  zBar(); drawDraft();
+}
+function zStopTrace() {
+  zTrace = null; zDone = false; zPan = false; zPen = null;
+  map.dragging.enable(); map.getContainer().classList.remove('drawing');
+  zBar(); drawDraft();
+}
+function zSetPan(on) {
+  zPan = on;
+  on ? map.dragging.enable() : map.dragging.disable();
+  map.getContainer().classList.toggle('drawing', !on && !zDone);
+  zBar();
+}
+// garde au plus 200 points (limite de la base), régulièrement répartis
+const zThin = pts => pts.length <= 200 ? pts : pts.filter((_, i) => i % Math.ceil(pts.length / 200) === 0);
+(() => {
+  const el = map.getContainer();
+  const ll = e => { const p = map.mouseEventToLatLng(e); return [+p.lat.toFixed(5), +p.lng.toFixed(5)]; };
+  el.addEventListener('pointerdown', e => {
+    if (!zTrace || zDone || zPan || e.target.closest('.leaflet-control, .zbar')) return;
+    if (!e.isPrimary) { zPen = null; zTrace = []; drawDraft(); return; } // deux doigts : on laisse zoomer
+    e.preventDefault(); e.stopPropagation();
+    try { el.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    zPen = { id: e.pointerId, last: map.mouseEventToContainerPoint(e) };
+    zTrace = [ll(e)]; drawDraft();
+  }, true);
+  el.addEventListener('pointermove', e => {
+    if (!zPen || e.pointerId !== zPen.id) return;
+    e.preventDefault();
+    const pt = map.mouseEventToContainerPoint(e);
+    if (pt.distanceTo(zPen.last) < 5) return;
+    zPen.last = pt; zTrace.push(ll(e)); drawDraft();
+  }, true);
+  const end = e => {
+    if (!zPen || e.pointerId !== zPen.id) return;
+    zPen = null;
+    const px = zTrace.map(p => map.latLngToContainerPoint(p)), xs = px.map(p => p.x), ys = px.map(p => p.y);
+    if (zTrace.length < 6 || Math.max(...xs) - Math.min(...xs) < 25 || Math.max(...ys) - Math.min(...ys) < 25) {
+      zTrace = []; drawDraft(); toast('Trait trop petit : dessinez le tour complet de la zone'); return;
+    }
+    zTrace = zThin(zTrace); zDone = true;
+    map.getContainer().classList.remove('drawing');
+    drawDraft(); zBar();
+  };
+  el.addEventListener('pointerup', end, true);
+  el.addEventListener('pointercancel', end, true);
+})();
+// ouvre la fiche d'une zone (depuis la liste, la carte ou la discussion)
+function zShowZone(id) {
+  const z = Eq.zones.find(x => x.id === id);
+  if (!z) return toast('Cette zone n’existe plus');
+  if (!$('carte').classList.contains('on')) tab('carte');
+  setView('map'); map.closePopup();
+  zView = 'zone'; zOpenId = id;
+  if (!zShow) { zShow = true; store('msp-zshow', '1'); }
+  zOpen(true); drawEqZones();
+  const k = (z.rayon || 0) / 111.2, w = k / Math.cos((z.lat || 0) * Math.PI / 180);
+  map.fitBounds(z.pts ? L.latLngBounds(z.pts) : [[z.lat - k, z.lon - w], [z.lat + k, z.lon + w]],
+    mobile() ? { paddingTopLeft: [20, 60], paddingBottomRight: [20, map.getSize().y * .6] } : { paddingTopLeft: [480, 40], paddingBottomRight: [40, 40] });
 }
 function zBar() {
   $('zbar').hidden = !zTrace;
   if (!zTrace) return;
-  $('zbar').innerHTML = `<span>Touchez la carte pour poser les coins de la zone (${zTrace.length} posé${zTrace.length > 1 ? 's' : ''}, 3 au moins).</span>
-    <button type="button" data-ztrace="undo" ${zTrace.length ? '' : 'disabled'}>Retirer le dernier</button>
-    <button type="button" class="primary" data-ztrace="done" ${zTrace.length > 2 ? '' : 'disabled'}>Terminer</button>
-    <button type="button" data-ztrace="cancel">Annuler</button>`;
+  const lvl = `<span class="tag z-${zDraft.lvl}">${NIVEAUX[zDraft.lvl]}</span>`;
+  $('zbar').innerHTML = zDone
+    ? `<div class="zbar-t"><b>✓ Zone dessinée ${lvl}</b><span>Elle vous convient ?</span></div>
+      <div class="zbar-b"><button type="button" data-ztrace="cancel">Annuler</button><button type="button" data-ztrace="redo">↺ Recommencer</button>
+      <button type="button" class="primary" data-ztrace="done">✓ Enregistrer</button></div>`
+    : zPan
+    ? `<div class="zbar-t"><b>✋ Déplacez ou zoomez la carte</b><span>puis reprenez le dessin.</span></div>
+      <div class="zbar-b"><button type="button" data-ztrace="cancel">Annuler</button><button type="button" class="primary" data-ztrace="draw">✏️ Reprendre le dessin</button></div>`
+    : `<div class="zbar-t"><b>✏️ Dessinez le contour ${lvl}</b><span>D’un seul trait, au doigt ou à la souris, comme avec un crayon. La zone se ferme toute seule quand vous lâchez.</span></div>
+      <div class="zbar-b"><button type="button" data-ztrace="cancel">Annuler</button><button type="button" data-ztrace="pan">✋ Déplacer la carte</button></div>`;
 }
+// commentaires d'une zone
+const zComm = id => Eq.msgs.filter(m => m.zone_id === id);
+const zFresh = id => zComm(id).some(m => m.user_id !== Eq.me?.id && m.cree > lastSeen());
+let zView = 'liste', zOpenId = null;
 function zPanel() {
   const el = $('zpanel');
   if (el.hidden) return;
   const a = document.activeElement;
-  if (a && el.contains(a) && a.matches('input[type=search],input[type=text]') && a.value) return; // ne pas effacer la frappe
-  const head = '<header><b>Nos zones</b><button type="button" class="icon-btn" data-zclose aria-label="Fermer">✕</button></header>';
-  if (!Eq.me) { el.innerHTML = `${head}<p>Chacun trace sur la carte où il aimerait s’installer, et le site montre où vos envies se recoupent. Les zones sont partagées : connectez-vous d’abord.</p><button class="primary" data-tab="equipe">Se connecter</button>`; return; }
-  const byMember = [...Eq.membres.values()].map(m => [m, Eq.zones.filter(z => z.user_id === m.id)]).filter(([, zs]) => zs.length);
-  const ctr = zDraft.centre;
-  el.innerHTML = `${head}
-    <p class="sub">Chacun trace où il aimerait s’installer. Là où vos zones se recoupent, la couleur fonce.</p>
-    <h4>Ajouter une zone</h4>
-    <div class="seg" role="group" aria-label="Envie">${Object.entries(NIVEAUX).map(([k, v]) => `<button type="button" class="z-${k}" data-zlvl="${k}" aria-pressed="${zDraft.lvl === k}">${v}</button>`).join('')}</div>
-    <div class="zadd">
-      <input type="search" id="zQ" placeholder="Centre : une commune, ou touchez la carte" autocomplete="off" aria-label="Centre de la zone">
-      <ul id="zSug" hidden></ul>
-      ${ctr ? `<p class="zctr">Centre : <b>${esc(ctr.nom)}</b></p>` : ''}
-      <label class="field">Rayon : <output id="zROut">${zDraft.rayon} km</output><input type="range" id="zR" min="5" max="60" step="5" value="${zDraft.rayon}"></label>
-      <input type="text" id="zNom" maxlength="80" placeholder="Nom (facultatif), par ex. « Autour d’Annecy »" aria-label="Nom de la zone">
-      <div class="actions"><button type="button" class="primary" data-zsave ${ctr ? '' : 'disabled'}>Ajouter ce cercle</button><button type="button" data-ztrace="start">Tracer une forme à la main</button></div>
-    </div>
+  if (a && el.contains(a) && a.matches('input[type=search],input[type=text],textarea') && a.value) return; // ne pas effacer la frappe
+  const close = '<button type="button" class="icon-btn" data-zclose aria-label="Fermer">✕</button>';
+  const back = '<button type="button" class="zback" data-zview="liste">‹ Toutes les zones</button>';
+  if (!Eq.me) { el.innerHTML = `<header><b>Nos zones</b>${close}</header><p>Chacun trace sur la carte où il aimerait s’installer, et le site montre où vos envies se recoupent. Les zones sont partagées : connectez-vous d’abord.</p><button class="primary" data-tab="equipe">Se connecter</button>`; return; }
+  const z = zView === 'zone' && Eq.zones.find(x => x.id === zOpenId);
+  if (zView === 'zone' && !z) zView = 'liste';
+
+  if (zView === 'ajout') {
+    const ctr = zDraft.centre, cercle = zDraft.kind !== 'forme';
+    el.innerHTML = `<header>${back}${close}</header>
+      <h3>Nouvelle zone</h3>
+      <p class="zstep"><span>1</span>Votre envie pour cet endroit</p>
+      <div class="seg zlvl" role="group" aria-label="Envie">${Object.entries(NIVEAUX).map(([k, v]) => `<button type="button" class="z-${k}" data-zlvl="${k}" aria-pressed="${zDraft.lvl === k}">${v}</button>`).join('')}</div>
+      <p class="zstep"><span>2</span>Sa forme</p>
+      <div class="zkind" role="group" aria-label="Forme">
+        <button type="button" data-zkind="cercle" aria-pressed="${cercle}"><b>◯ Cercle</b><small>autour d’une commune</small></button>
+        <button type="button" data-zkind="forme" aria-pressed="${!cercle}"><b>✏️ À main levée</b><small>dessinez le contour</small></button></div>
+      ${cercle ? `<p class="zstep"><span>3</span>Le centre et la taille</p>
+        <div class="zadd">
+          <input type="search" id="zQ" placeholder="Chercher une commune…" autocomplete="off" aria-label="Centre de la zone">
+          <ul id="zSug" hidden></ul>
+          <p class="zctr">${ctr ? `Centre : <b>${esc(ctr.nom)}</b> <button type="button" class="link" data-zctr0>changer</button>` : '… ou <b>touchez la carte</b> à l’endroit voulu.'}</p>
+          <label class="field">Rayon : <output id="zROut">${zDraft.rayon} km</output><input type="range" id="zR" min="5" max="60" step="5" value="${zDraft.rayon}"></label>
+          <input type="text" id="zNom" maxlength="80" value="${esc(zDraft.nom || '')}" placeholder="Nom (facultatif) : « Autour d’Annecy »…" aria-label="Nom de la zone">
+          <button type="button" class="primary big" data-zsave ${ctr ? '' : 'disabled'}>${ctr ? 'Enregistrer la zone' : 'Choisissez d’abord un centre'}</button>
+        </div>`
+      : `<p class="zstep"><span>3</span>Le tracé</p>
+        <div class="zadd">
+          <input type="text" id="zNom" maxlength="80" value="${esc(zDraft.nom || '')}" placeholder="Nom (facultatif) : « Vallée de l’Arve »…" aria-label="Nom de la zone">
+          <p class="sub">Cadrez d’abord la carte sur la région voulue. Ensuite, le panneau se range et vous dessinez le tour de la zone d’un seul trait, au doigt ou à la souris. Vous pourrez recommencer avant d’enregistrer.</p>
+          <button type="button" class="primary big" data-ztrace="start">✏️ Commencer à dessiner</button>
+        </div>`}`;
+    return;
+  }
+
+  if (z) {
+    const mine = z.user_id === Eq.me.id, cm = zComm(z.id), n = DATA.communes.filter(c => inZone(c, z)).length;
+    el.innerHTML = `<header>${back}${close}</header>
+      <h3 class="zh">${dot(z.user_id)}${esc(z.nom)}</h3>
+      <p class="sub">Tracée par <b>${esc(mem(z.user_id).nom)}</b> le ${frDate(z.cree)} · <span class="tag z-${z.niveau}">${NIVEAUX[z.niveau]}</span><br>
+        ${z.pts ? 'dessinée à main levée' : `cercle de ${z.rayon} km`} · ${plur(n, 'commune candidate', 'communes candidates')} dedans</p>
+      ${mine ? `<div class="seg zlvl" role="group" aria-label="Changer l’envie">${Object.entries(NIVEAUX).map(([k, v]) => `<button type="button" class="z-${k}" data-zsetlvl="${k}" aria-pressed="${z.niveau === k}">${v}</button>`).join('')}</div>` : ''}
+      <div class="actions"><button type="button" data-zfit="${z.id}">Voir sur la carte</button>${mine ? `<button type="button" class="danger" data-zdel="${z.id}">Supprimer</button>` : ''}</div>
+      <h4>💬 Commentaires ${cm.length ? `<small>${cm.length}</small>` : ''}</h4>
+      ${cm.length ? `<ul class="eq-comm">${cm.map(x => `<li class="${x.user_id !== Eq.me.id && x.cree > lastSeen() ? 'new' : ''}">${dot(x.user_id)}<span><b>${esc(mem(x.user_id).nom)}</b> <small class="meta">${when(x.cree)}</small>${rich(x.txt)}</span>
+        ${x.user_id === Eq.me.id ? `<button type="button" class="link" data-uncomment="${x.id}" aria-label="Supprimer mon commentaire">×</button>` : ''}</li>`).join('')}</ul>`
+        : `<p class="sub">Pas encore de commentaire. ${mine ? 'Expliquez pourquoi cette zone vous plaît (ou non) !' : `Qu’en pensez-vous ?`}</p>`}
+      <form class="eq-form" data-zcomment="${z.id}"><input id="zcText" maxlength="2000" placeholder="Commenter cette zone…" aria-label="Commentaire sur la zone" autocomplete="off"><button class="primary">Envoyer</button></form>`;
+    return;
+  }
+
+  const byMember = [...Eq.membres.values()].map(m => [m, Eq.zones.filter(x => x.user_id === m.id)]).filter(([, zs]) => zs.length);
+  el.innerHTML = `<header><b>Nos zones</b>${close}</header>
+    <p class="sub">Chacun trace où il aimerait s’installer. Là où vos zones se recoupent, la couleur fonce. Touchez une zone sur la carte ou dans la liste pour la commenter.</p>
+    <button type="button" class="primary big" data-zview="ajout">＋ Ajouter une zone</button>
     <h4>Les zones de chacun</h4>
-    ${byMember.length ? `<ul class="zlist">${byMember.map(([m, zs]) => zs.map(z => `<li>${dot(m.id)}<button type="button" class="link" data-zfit="${z.id}">${esc(z.nom)}</button>
-      <span class="tag z-${z.niveau}">${NIVEAUX[z.niveau]}</span><small class="meta">${z.pts ? 'forme' : `${z.rayon} km`}</small>
-      ${m.id === Eq.me.id ? `<button type="button" class="link del" data-zdel="${z.id}" aria-label="Supprimer la zone ${esc(z.nom)}">×</button>` : ''}</li>`).join('')).join('')}</ul>`
-      : '<p class="sub">Personne n’a encore tracé de zone.</p>'}
-    <h4>Réglages</h4>
-    <label class="check"><input type="checkbox" id="zShow" ${zShow ? 'checked' : ''}> Afficher les zones sur la carte</label>
-    <label class="field">La puce « Dans nos zones » garde les communes
-      <select id="zNeed"><option value="tous">dans les zones de tous ceux qui en ont tracé</option><option value="2">dans les zones d’au moins 2 personnes</option><option value="1">dans la zone d’au moins 1 personne</option></select></label>
-    <label class="check"><input type="checkbox" id="zScore" ${zScore ? 'checked' : ''}> Les zones comptent dans le score : +5 par personne qui adore (+10 au plus), −15 en zone « surtout pas »</label>
-    <div class="actions"><button type="button" class="primary" data-chip-go="zones">Voir les communes dans nos zones</button></div>`;
+    ${byMember.length ? `<ul class="zlist">${byMember.map(([m, zs]) => zs.map(x => { const k = zComm(x.id).length; return `<li><button type="button" data-zshow="${x.id}">${dot(m.id)}<span class="zl-n">${esc(x.nom)}</span>
+      <span class="tag z-${x.niveau}">${NIVEAUX[x.niveau]}</span>${k ? `<span class="tag msg${zFresh(x.id) ? ' new' : ''}">💬 ${k}</span>` : ''}<span class="chev">›</span></button></li>`; }).join('')).join('')}</ul>`
+      : '<p class="sub">Personne n’a encore tracé de zone. Lancez-vous !</p>'}
+    ${Eq.zones.length ? '<button type="button" data-chip-go="zones" class="big">Voir les communes dans nos zones</button>' : ''}
+    <details class="zset"><summary>Réglages</summary>
+      <label class="check"><input type="checkbox" id="zShow" ${zShow ? 'checked' : ''}> Afficher les zones sur la carte</label>
+      <label class="field">La puce « Dans nos zones » garde les communes
+        <select id="zNeed"><option value="tous">dans les zones de tous ceux qui en ont tracé</option><option value="2">dans les zones d’au moins 2 personnes</option><option value="1">dans la zone d’au moins 1 personne</option></select></label>
+      <label class="check"><input type="checkbox" id="zScore" ${zScore ? 'checked' : ''}> Les zones comptent dans le score : +5 par personne qui adore (+10 au plus), −15 en zone « surtout pas »</label>
+    </details>`;
   $('zNeed').value = zNeed;
 }
 function zOpen(open = $('zpanel').hidden) {
+  if (open && $('zpanel').hidden && zView === 'zone' && !zOpenId) zView = 'liste';
   $('zpanel').hidden = !open;
+  if (open && !mobile()) closePanel();
   $('intro').hidden = true;
   document.querySelector('.zbtn')?.setAttribute('aria-pressed', open);
   if (open) zPanel();
-  drawDraft();
+  drawDraft(); drawEqZones();
 }
 async function zSave(z) {
-  try { await Eq.addZone(z); toast('Zone ajoutée'); zDraft.centre = null; }
+  try { await Eq.addZone(z); toast('Zone enregistrée'); zDraft.centre = null; zDraft.nom = ''; zView = 'liste'; }
   catch { toast('Zone non enregistrée, réessayez'); }
-  zPanel(); drawDraft();
+  zPanel(); drawDraft(); drawEqZones();
 }
 // bouton « Nos zones » sur la carte
 L.Control.Zones = L.Control.extend({
@@ -486,7 +617,18 @@ L.Control.Zones = L.Control.extend({
   },
 });
 if (Eq.enabled) new L.Control.Zones().addTo(map);
-map.on('click', e => { if (zPicking()) zClick(e.latlng); });
+let dotHit = 0; // un point de commune vient d'être touché : pas de bulle des zones
+map.on('click', e => {
+  if (zPicking()) return zClick(e.latlng);
+  if (!Eq.me || !zShow || Date.now() - dotHit < 300) return;
+  const here = Eq.zones.filter(z => inZone({ p: [e.latlng.lat, e.latlng.lng] }, z));
+  if (!here.length) return;
+  const box = document.createElement('div');
+  box.className = 'zpop';
+  box.innerHTML = `<b>${here.length > 1 ? `${here.length} zones ici` : 'Zone'}</b>` + here.map(z => { const k = zComm(z.id).length; return `<button type="button" data-zid="${z.id}">${dot(z.user_id)}<span>${esc(z.nom)}<small>${NIVEAUX[z.niveau]}${k ? ` · 💬 ${k}` : ''}</small></span>›</button>`; }).join('');
+  box.addEventListener('click', ev => { const b = ev.target.closest('[data-zid]'); if (b) zShowZone(+b.dataset.zid); });
+  L.popup({ closeButton: false, className: 'zpopup', maxWidth: 260 }).setLatLng(e.latlng).setContent(box).openOn(map);
+});
 
 // ---------- filtres et liste ----------
 const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false, eq: false, accord: false, msg: false, zones: false };
@@ -528,10 +670,10 @@ function drawMap() {
     const style = zone
       ? { radius: radius(scBucket(s)) - 1.5, weight: 1.5, color: '#10222b', fillColor: '#fff', fillOpacity: out ? .4 : 1 }
       : { radius: radius(b), weight: 1.2, color: '#fff', fillColor: b == null ? NONE : RAMP[b], fillOpacity: out ? .3 : .93 };
-    L.circleMarker(c.p, style).bindTooltip(tip(c, s)).on('click', e => zPicking() ? zClick(e.latlng, c) : select(c)).addTo(dots);
+    L.circleMarker(c.p, style).bindTooltip(tip(c, s)).on('click', e => { dotHit = Date.now(); zPicking() ? zClick(e.latlng, c) : select(c); }).addTo(dots);
     const fav = favs.has(c.code), pick = picks.has(c.code), tf = Eq.me ? teamFavs(c.code).filter(a => a.user_id !== Eq.me.id) : [];
     if (fav || pick || tf.length) L.marker(c.p, { icon: fav ? divIcon('fav-icon', '♥', 20) : tf.length ? divIcon('fav-icon team', `<span style="color:${esc(mem(tf[0].user_id).couleur)}">♥</span>`, 20) : divIcon('star-icon', '★', 22), zIndexOffset: 1000, alt: c.n })
-      .bindTooltip(tip(c, s) + (tf.length ? `<br>♥ ${tf.map(a => esc(mem(a.user_id).nom)).join(', ')}` : '')).on('click', e => zPicking() ? zClick(e.latlng, c) : select(c)).addTo(marks);
+      .bindTooltip(tip(c, s) + (tf.length ? `<br>♥ ${tf.map(a => esc(mem(a.user_id).nom)).join(', ')}` : '')).on('click', e => { dotHit = Date.now(); zPicking() ? zClick(e.latlng, c) : select(c); }).addTo(marks);
   }
 }
 
@@ -781,7 +923,7 @@ function eqBox(c) {
         ${a.statut ? `<span class="tag st st-${a.statut}">${STATUTS[a.statut]}</span>` : ''}${a.txt ? `<div class="eq-note">${esc(a.txt)}</div>` : ''}<small class="meta">${ago(a.maj)}</small></li>`).join('')}</ul>`
       : '<p class="sub">Les autres n’ont encore rien noté ici.</p>'}
     <h4 id="eqComm">💬 Discussion sur ${esc(c.n)}${cm.length ? ` <small class="h-sub">${cm.length} message${cm.length > 1 ? 's' : ''}</small>` : ''}</h4>
-    <ul class="eq-comm">${cm.map(x => `<li>${dot(x.user_id)}<span><b>${esc(mem(x.user_id).nom)}</b> <small class="meta">${when(x.cree)}</small><br>${rich(x.txt)}</span>
+    <ul class="eq-comm">${cm.map(x => `<li>${dot(x.user_id)}<span><b>${esc(mem(x.user_id).nom)}</b> <small class="meta">${when(x.cree)}</small>${rich(x.txt)}</span>
       ${x.user_id === Eq.me.id ? `<button type="button" class="link" data-uncomment="${x.id}" aria-label="Supprimer mon commentaire">×</button>` : ''}</li>`).join('')}</ul>
     <form class="eq-form" data-comment="${c.code}"><input id="eqText" maxlength="2000" placeholder="Écrire à l’équipe sur ${esc(c.n)}…" aria-label="Commentaire" autocomplete="off"><button class="primary">Envoyer</button></form>`;
 }
@@ -818,10 +960,10 @@ const when = iso => {
   const d = new Date(iso), t = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? `aujourd’hui à ${t}` : `${frDate(iso)} à ${t}`;
 };
-const ctxTag = m => m.code ? `<button type="button" class="tag place" data-code="${m.code}">📍 ${esc(byCode.get(m.code)?.n ?? m.code)}</button>`
+const ctxTag = m => m.zone_id ? `<button type="button" class="tag place zone" data-zshow="${m.zone_id}">◎ ${esc(Eq.zones.find(z => z.id === m.zone_id)?.nom ?? 'zone')}</button>` : m.code ? `<button type="button" class="tag place" data-code="${m.code}">📍 ${esc(byCode.get(m.code)?.n ?? m.code)}</button>`
   : `<span class="tag">${esc(m.sujet || 'Général')}</span>`;
 let discF = 'tout', discReply = null, discSeen = null;
-const discKeep = (f, m) => f === 'tout' || (f === 'general' && !m.code && !m.sujet) || (f === 'communes' && !!m.code) || f === 's:' + m.sujet;
+const discKeep = (f, m) => f === 'tout' || (f === 'general' && !m.code && !m.sujet && !m.zone_id) || (f === 'communes' && !!m.code) || (f === 'zones' && !!m.zone_id) || f === 's:' + m.sujet;
 function discTab() {
   const el = $('discussion');
   if (!Eq.enabled) { el.innerHTML = '<h2>Discussion</h2><p>La base commune n’est pas encore branchée.</p>'; return; }
@@ -833,7 +975,7 @@ function discTab() {
   const replies = id => Eq.msgs.filter(m => m.parent === id);
   const last = m => replies(m.id).reduce((t, x) => x.cree > t ? x.cree : t, m.cree);
   const sujets = [...new Set([...SUJETS, ...Eq.msgs.map(m => m.sujet).filter(Boolean)])];
-  const filters = [['tout', 'Tout'], ['general', 'Général'], ['communes', 'Communes'], ...sujets.map(s => ['s:' + s, s])]
+  const filters = [['tout', 'Tout'], ['general', 'Général'], ['communes', 'Communes'], ['zones', 'Zones'], ...sujets.map(s => ['s:' + s, s])]
     .map(([k, l]) => [k, l, tops.filter(m => discKeep(k, m)).length]).filter(([k, , n]) => n || k === 'tout' || k === discF);
   const threads = tops.filter(m => discKeep(discF, m)).sort((x, y) => last(y).localeCompare(last(x)));
   const li = (m, reply) => `<li class="msg${m.cree > seen && m.user_id !== Eq.me.id ? ' new' : ''}" id="m${m.id}">${dot(m.user_id)}<div class="msg-b">
@@ -887,7 +1029,7 @@ function equipeTab() {
   }).filter(r => r.favN || r.avg).sort((a, b) => b.favN - a.favN || b.avg - a.avg);
   const cell = (list, id) => { const a = list.find(x => x.user_id === id); return a ? `${a.fav ? '<span class="heart-key">♥</span> ' : ''}${stars(a.etoiles)}${a.statut ? `<br><span class="tag st st-${a.statut}">${STATUTS[a.statut]}</span>` : ''}` : '<span class="meta">—</span>'; };
   const recent = [...[...Eq.avis.values()].flat().filter(a => a.txt || a.fav || a.etoiles).map(a => ({ t: a.maj, u: a.user_id, code: a.code, txt: a.txt, a })),
-    ...Eq.msgs.map(x => ({ t: x.cree, u: x.user_id, code: x.code, sujet: x.sujet, txt: x.txt, c: true }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 15);
+    ...Eq.msgs.map(x => ({ t: x.cree, u: x.user_id, code: x.code, m: x, txt: x.txt, c: true }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 15);
   el.innerHTML = `<h2>L’équipe</h2><p>Connecté en tant que <b>${esc(Eq.me.nom)}</b> ${dot(Eq.me.id)} <button type="button" data-logout>Se déconnecter</button></p>
     <div class="actions"><button data-chip-go="accord" class="primary">♥ Communes aimées par tous</button><button data-chip-go="eq">♥ Favoris de l’équipe sur la carte</button></div>
     <h3>Favoris et notes de chacun</h3>
@@ -895,7 +1037,7 @@ function equipeTab() {
       ${rowsEq.map(r => { const c = byCode.get(r.code); return `<tr class="${accord(r.code) ? 'best' : ''}"><th scope="row"><button class="link" data-code="${c.code}">${esc(c.n)}</button><br><span class="meta">${DEPS[c.d]}${accord(r.code) ? ' · tout le monde aime' : ''}</span></th>${members.map(m => `<td>${cell(r.list, m.id)}</td>`).join('')}</tr>`; }).join('')}
       </tbody></table></div>` : '<p>Personne n’a encore mis de favori. Touchez ♥ sur une commune.</p>'}
     <h3>Activité récente</h3>
-    <ul class="eq-comm">${recent.map(r => `<li>${dot(r.u)}<span><b>${esc(mem(r.u).nom)}</b> · ${r.code ? `<button class="link" data-code="${r.code}">${esc(byCode.get(r.code)?.n ?? r.code)}</button>` : `<span class="tag">${esc(r.sujet || 'Général')}</span>`} <small class="meta">${frDate(r.t)}</small><br>${r.c ? '💬 ' : ''}${r.a ? `${r.a.fav ? '♥ ' : ''}${stars(r.a.etoiles)} ` : ''}${r.c ? rich(r.txt) : esc(r.txt)}</span></li>`).join('') || '<li>Rien pour l’instant.</li>'}</ul>
+    <ul class="eq-comm">${recent.map(r => `<li>${dot(r.u)}<span><b>${esc(mem(r.u).nom)}</b> · ${r.m ? ctxTag(r.m) : `<button class="link" data-code="${r.code}">${esc(byCode.get(r.code)?.n ?? r.code)}</button>`} <small class="meta">${frDate(r.t)}</small><br>${r.c ? '💬 ' : ''}${r.a ? `${r.a.fav ? '♥ ' : ''}${stars(r.a.etoiles)} ` : ''}${r.c ? rich(r.txt) : esc(r.txt)}</span></li>`).join('') || '<li>Rien pour l’instant.</li>'}</ul>
     <div class="actions"><button class="primary" data-tab="discussion">💬 Toute la discussion</button><button data-zopen>◎ Nos zones sur la carte</button></div>`;
 }
 function acct() {
@@ -926,6 +1068,7 @@ const stepper = i => `<button class="icon-btn" data-step="-1" aria-label="Commun
   <span><kbd>↑</kbd> <kbd>↓</kbd></span>`;
 
 function select(c, { move = false } = {}) {
+  if (!$('zpanel').hidden && !zTrace) zOpen(false);
   selected = c.code;
   const p = score(c, pros()), a = auto(c), pick = picks.get(c.code), n = noteOf(c.code), adj = zoneAdj(c), s = sc(c);
   const nMsg = Eq.me ? (Eq.comm.get(c.code) || []).length : 0;
@@ -1411,20 +1554,26 @@ document.addEventListener('click', e => {
   else if (b.dataset.discf) { discF = b.dataset.discf; discReply = null; discTab(); }
   else if (b.dataset.reply) { discReply = discReply === +b.dataset.reply ? null : +b.dataset.reply; discTab(); $('dRep')?.focus(); }
   else if ('zclose' in b.dataset) zOpen(false);
-  else if ('zopen' in b.dataset) { tab('carte'); setView('map'); zOpen(true); }
-  else if (b.dataset.zlvl) { zDraft.lvl = b.dataset.zlvl; zPanel(); drawDraft(); }
-  else if (b.dataset.zpick) { const v = zSug[+b.dataset.zpick]; zDraft.centre = { lat: v[1], lon: v[2], nom: v[0] }; zPanel(); drawDraft(); map.setView([v[1], v[2]], Math.max(map.getZoom(), 9)); }
+  else if ('zopen' in b.dataset) { tab('carte'); setView('map'); zView = 'liste'; zOpen(true); }
+  else if (b.dataset.zview) { zView = b.dataset.zview; if (zView === 'ajout') { zDraft.centre = null; zDraft.nom = ''; } zPanel(); drawDraft(); drawEqZones(); }
+  else if (b.dataset.zshow) zShowZone(+b.dataset.zshow);
+  else if (b.dataset.zlvl) { zDraft.lvl = b.dataset.zlvl; zDraft.nom = $('zNom')?.value.trim() ?? zDraft.nom; zPanel(); drawDraft(); }
+  else if (b.dataset.zkind) { zDraft.kind = b.dataset.zkind; zDraft.nom = $('zNom')?.value.trim() ?? zDraft.nom; zPanel(); drawDraft(); }
+  else if ('zctr0' in b.dataset) { zDraft.centre = null; zPanel(); drawDraft(); $('zQ')?.focus(); }
+  else if (b.dataset.zsetlvl) Eq.setZone(zOpenId, { niveau: b.dataset.zsetlvl }).then(() => toast('Envie modifiée'), () => toast('Modification impossible'));
+  else if (b.dataset.zpick) { const v = zSug[+b.dataset.zpick]; zDraft.nom = $('zNom')?.value.trim() ?? ''; zDraft.centre = { lat: v[1], lon: v[2], nom: v[0] }; $('zQ').value = ''; zPanel(); drawDraft(); zFitDraft(); }
   else if ('zsave' in b.dataset && zDraft.centre) {
     const { lat, lon, nom } = zDraft.centre;
     zSave({ nom: $('zNom').value.trim() || `${zDraft.rayon} km autour de ${nom}`, niveau: zDraft.lvl, lat, lon, rayon: zDraft.rayon });
   }
   else if (b.dataset.ztrace) {
     const a = b.dataset.ztrace;
-    if (a === 'start') { zTrace = []; zDraft.nom = $('zNom')?.value.trim() || ''; $('zpanel').hidden = true; toast('Touchez la carte pour poser les coins'); }
-    else if (a === 'undo') zTrace.pop();
-    else if (a === 'done' && zTrace.length > 2) { const pts = zTrace; zTrace = null; $('zpanel').hidden = false; zSave({ nom: zDraft.nom || 'Zone tracée', niveau: zDraft.lvl, pts }); }
-    else if (a === 'cancel') { zTrace = null; $('zpanel').hidden = false; zPanel(); }
-    zBar(); drawDraft();
+    if (a === 'start') { zDraft.nom = $('zNom')?.value.trim() || ''; zStartTrace(); }
+    else if (a === 'done') zFinish();
+    else if (a === 'redo') { zTrace = []; zDone = false; zSetPan(false); drawDraft(); }
+    else if (a === 'pan') zSetPan(true);
+    else if (a === 'draw') zSetPan(false);
+    else if (a === 'cancel') { zStopTrace(); $('zpanel').hidden = false; zPanel(); }
   }
   else if (b.dataset.zfit) {
     const z = Eq.zones.find(x => x.id === +b.dataset.zfit);
@@ -1434,7 +1583,7 @@ document.addEventListener('click', e => {
     if (mobile()) zOpen(false);
     map.fitBounds(bounds, { padding: [30, 30] });
   }
-  else if (b.dataset.zdel) { if (confirm('Supprimer cette zone ?')) Eq.delZone(+b.dataset.zdel).then(() => toast('Zone supprimée'), () => toast('Suppression impossible')); }
+  else if (b.dataset.zdel) { if (confirm('Supprimer cette zone et ses commentaires ?')) { zView = 'liste'; Eq.delZone(+b.dataset.zdel).then(() => toast('Zone supprimée'), () => toast('Suppression impossible')); } }
   else if ('unquick' in b.dataset) { QUICK.forEach(k => { chips[k] = false; }); render(); }
   else if (b.dataset.profil) {
     $('lgNom').value = b.dataset.profil; $('lgWho').textContent = b.dataset.profil; $('lgErr').textContent = '';
@@ -1501,7 +1650,12 @@ document.addEventListener('submit', async e => {
     const m = Eq.msgs.find(x => x.id === +e.target.dataset.replyto), txt = $('dRep').value.trim();
     if (!txt || !m) return;
     $('dRep').value = ''; $('dRep').blur(); discReply = null;
-    Eq.comment(m.code, txt, { sujet: m.sujet, parent: m.id }).catch(() => toast('Réponse non envoyée'));
+    Eq.comment(m.code, txt, { sujet: m.sujet, parent: m.id, zone: m.zone_id }).catch(() => toast('Réponse non envoyée'));
+  } else if (e.target.dataset.zcomment) {
+    const txt = $('zcText').value.trim();
+    if (!txt) return;
+    $('zcText').value = ''; $('zcText').blur();
+    Eq.comment(null, txt, { zone: +e.target.dataset.zcomment }).then(() => markSeen(), () => { toast('Commentaire non envoyé'); $('zcText').value = txt; });
   } else if (e.target.dataset.comment) {
     const txt = $('eqText').value.trim();
     if (!txt) return;
@@ -1515,7 +1669,7 @@ document.addEventListener('keydown', e => {
   const typing = el.matches('input, textarea, select');
   if (e.key === 'Escape') {
     if (typing) el.blur();
-    else if (zTrace) { zTrace = null; $('zpanel').hidden = false; zPanel(); zBar(); drawDraft(); }
+    else if (zTrace) { zStopTrace(); $('zpanel').hidden = false; zPanel(); }
     else if (!$('zpanel').hidden) zOpen(false);
     else if (!$('moreMenu').hidden) $('moreMenu').hidden = true;
     else if (!$('panel').hidden) closePanel();

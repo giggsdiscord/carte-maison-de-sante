@@ -87,12 +87,13 @@ window.Eq = (() => {
     list.length ? Eq.avis.set(code, list) : Eq.avis.delete(code);
   };
   // message : sur une commune (code) ou dans le fil général (code vide), avec un sujet ou en réponse à un autre
-  Eq.comment = async (code, txt, { sujet = null, parent = null } = {}) => {
-    await api('commentaires', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: Eq.me.id, code: code || null, txt, sujet: sujet || null, parent: parent || null }) });
+  Eq.comment = async (code, txt, { sujet = null, parent = null, zone = null } = {}) => {
+    await api('commentaires', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: Eq.me.id, code: code || null, txt, sujet: sujet || null, parent: parent || null, zone_id: zone || null }) });
     await Eq.refresh();
   };
   // zones souhaitées : cercle { lat, lon, rayon } ou forme { pts: [[lat, lon], …] }
   Eq.addZone = async z => { await api('zones', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: Eq.me.id, ...z }) }); await Eq.refresh(); };
+  Eq.setZone = async (id, patch) => { await api(`zones?id=eq.${id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(patch) }); await Eq.refresh(); };
   Eq.delZone = async id => { await api(`zones?id=eq.${id}`, { method: 'DELETE' }); await Eq.refresh(); };
   Eq.uncomment = async id => { await api(`commentaires?id=eq.${id}`, { method: 'DELETE' }); await Eq.refresh(); };
 
