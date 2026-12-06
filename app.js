@@ -47,9 +47,40 @@ function setNote(code, patch) {
   const n = { ...noteOf(code), ...patch };
   if (!n.st) delete n.st;
   if (!n.txt) delete n.txt;
-  if (n.st || n.txt) notes[code] = { ...n, at: new Date().toISOString().slice(0, 10) };
+  if (!n.e) delete n.e;
+  if (n.st || n.txt || n.e) notes[code] = { ...n, at: new Date().toISOString().slice(0, 10) };
   else delete notes[code];
   saveNotes();
+  pushMine(code);
+}
+
+// ---------- base commune de l'équipe (voir equipe.js) ----------
+const pushMine = code => {
+  if (!Eq.me) return;
+  const n = noteOf(code);
+  Eq.save(code, { fav: favs.has(code), etoiles: n.e, statut: n.st, txt: n.txt })
+    .then(() => { drawEqBox(); if ($('equipe').classList.contains('on')) equipeTab(); drawList(); drawMap(); })
+    .catch(() => toast('Enregistrement en ligne impossible, réessayez'));
+};
+const others = code => (Eq.avis.get(code) || []).filter(a => a.user_id !== Eq.me?.id);
+const teamFavs = code => (Eq.avis.get(code) || []).filter(a => a.fav);
+const mem = id => Eq.membres.get(id) || { nom: '?', couleur: '#8a989f' };
+const dot = id => `<span class="who" style="background:${esc(mem(id).couleur)}" title="${esc(mem(id).nom)}">${esc(mem(id).nom[0])}</span>`;
+const stars = n => n ? `<span class="stars" title="${n} sur 5">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>` : '';
+// à la connexion : ce que l'équipe a déjà de moi remplace le local ; le reste du local part en ligne
+async function syncMine() {
+  const mine = new Map((Eq.avis ? [...Eq.avis.values()].flat() : []).filter(a => a.user_id === Eq.me.id).map(a => [a.code, a]));
+  for (const [code, a] of mine) {
+    if (!byCode.has(code)) continue;
+    a.fav ? favs.add(code) : favs.delete(code);
+    const n = { ...noteOf(code) };
+    n.st = a.statut || undefined; n.txt = a.txt || undefined; n.e = a.etoiles || undefined;
+    if (n.st || n.txt || n.e) notes[code] = { ...n, at: a.maj.slice(0, 10) }; else delete notes[code];
+  }
+  saveFavs(); saveNotes();
+  const local = new Set([...favs, ...Object.keys(notes)].filter(c => !mine.has(c)));
+  for (const code of local) { const n = noteOf(code); await Eq.save(code, { fav: favs.has(code), etoiles: n.e, statut: n.st, txt: n.txt }).catch(() => {}); }
+  if (local.size) toast(`${local.size} commune${local.size > 1 ? 's' : ''} de ce navigateur envoyée${local.size > 1 ? 's' : ''} à l’équipe`);
 }
 const stTag = code => { const st = noteOf(code).st; return st ? `<span class="tag st st-${st}">${STATUTS[st]}</span>` : ''; };
 // ---------- domiciles de l'équipe et temps de trajet (OSRM, gardés dans ce navigateur) ----------
@@ -296,7 +327,9 @@ async function drawZones() {
 }
 
 // ---------- filtres et liste ----------
-const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false };
+const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false, eq: false, accord: false };
+// communes aimées par tous les membres (au moins deux)
+const accord = code => Eq.membres.size > 1 && teamFavs(code).length === Eq.membres.size;
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
 const DEFAULTS = { tMax: '40', mgZ: 'ZIP,ZAC', mkZ: '', pop: '0-100000', dep: '', noMsp: true };
 let shown = 40, rows = [], selected = null;
@@ -304,8 +337,9 @@ let shown = 40, rows = [], selected = null;
 function filtered() {
   const q = norm($('q').value.trim());
   if (q) return DATA.communes.filter(c => norm(c.n).includes(q) || c.cp.startsWith(q));
-  if (chips.reco || chips.fav || chips.suivi) return DATA.communes.filter(c =>
-    (chips.reco && picks.has(c.code)) || (chips.fav && favs.has(c.code)) || (chips.suivi && notes[c.code]));
+  if (chips.reco || chips.fav || chips.suivi || chips.eq || chips.accord) return DATA.communes.filter(c =>
+    (chips.reco && picks.has(c.code)) || (chips.fav && favs.has(c.code)) || (chips.suivi && notes[c.code]) ||
+    (chips.eq && teamFavs(c.code).length) || (chips.accord && accord(c.code)));
   const tMax = +$('tMax').value, zones = $('mgZ').value.split(','), dep = $('dep').value, noMsp = $('noMsp').checked;
   const kine = $('mkZ').value ? $('mkZ').value.split(',').map(Number) : null;
   const [lo, hi] = $('pop').value.split('-').map(Number), pmax = +$('prixMax').value || Infinity;
@@ -331,9 +365,9 @@ function drawMap() {
       ? { radius: radius(scBucket(s)) - 1.5, weight: 1.5, color: '#10222b', fillColor: '#fff', fillOpacity: out ? .4 : 1 }
       : { radius: radius(b), weight: 1.2, color: '#fff', fillColor: b == null ? NONE : RAMP[b], fillOpacity: out ? .3 : .93 };
     L.circleMarker(c.p, style).bindTooltip(tip(c, s)).on('click', () => select(c)).addTo(dots);
-    const fav = favs.has(c.code), pick = picks.has(c.code);
-    if (fav || pick) L.marker(c.p, { icon: fav ? divIcon('fav-icon', '♥', 20) : divIcon('star-icon', '★', 22), zIndexOffset: 1000, alt: c.n })
-      .bindTooltip(tip(c, s)).on('click', () => select(c)).addTo(marks);
+    const fav = favs.has(c.code), pick = picks.has(c.code), tf = Eq.me ? teamFavs(c.code).filter(a => a.user_id !== Eq.me.id) : [];
+    if (fav || pick || tf.length) L.marker(c.p, { icon: fav ? divIcon('fav-icon', '♥', 20) : tf.length ? divIcon('fav-icon team', `<span style="color:${esc(mem(tf[0].user_id).couleur)}">♥</span>`, 20) : divIcon('star-icon', '★', 22), zIndexOffset: 1000, alt: c.n })
+      .bindTooltip(tip(c, s) + (tf.length ? `<br>♥ ${tf.map(a => esc(mem(a.user_id).nom)).join(', ')}` : '')).on('click', () => select(c)).addTo(marks);
   }
 }
 
@@ -346,7 +380,7 @@ function drawList() {
       <span class="sc b${scBucket(s)}" title="Score sur 100">${s}</span>
       <span><strong>${picks.has(c.code) ? '★ ' : ''}${esc(c.n)}</strong>
         <span class="meta">${DEPS[c.d]} · ${nf(c.pop)} hab.</span>
-        <span class="tags">${stTag(c.code)}<span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
+        <span class="tags">${Eq.me ? (Eq.avis.get(c.code) || []).filter(a => a.fav).map(a => dot(a.user_id)).join('') : ''}${stTag(c.code)}<span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
           <span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span>${prix(c, 'm') ? `<span class="tag" title="Prix médian des maisons">${dec(prix(c, 'm').p / 1000)} k€/m²</span>` : ''}${teamMax(c) != null ? `<span class="tag team" title="Trajet le plus long parmi vos domiciles">Équipe ≤ ${hm(teamMax(c))}</span>` : ''}${$('sort').value === 'ste' && ste(c) ? `<span class="tag team" title="En voiture, sans trafic">St-Étienne ${hm(ste(c)[0])}</span>` : ''}</span>
       </span>
     </button>${heart(c.code)}</li>`).join('') || `<li class="empty">${emptyText}</li>`;
@@ -562,6 +596,75 @@ function visite(c) {
     <h3>Impressions générales</h3><div class="lines big"></div></section>`;
 }
 
+// ---------- ce que pense l'équipe d'une commune ----------
+function eqBox(c) {
+  if (!Eq.enabled) return '';
+  if (!Eq.me) return `<h3>L’équipe</h3><p class="sub">Connectez-vous pour voir les favoris, notes et commentaires des autres. <button type="button" data-tab="equipe">Se connecter</button></p>`;
+  const me = noteOf(c.code), o = others(c.code), ago = iso => frDate(iso);
+  const cm = Eq.comm.get(c.code) || [];
+  return `<h3>L’équipe <small class="h-sub">${Eq.membres.size} membres</small></h3>
+    <div class="eq-me">${dot(Eq.me.id)}<b>Ma note</b><span class="rate" role="group" aria-label="Ma note sur 5">${[1, 2, 3, 4, 5].map(i =>
+      `<button type="button" data-star="${i}" class="${i <= (me.e || 0) ? 'on' : ''}" aria-label="${i} sur 5">★</button>`).join('')}</span>
+      ${me.e ? '<button type="button" class="link" data-star="0">effacer</button>' : ''}</div>
+    ${o.length ? `<ul class="eq-list">${o.map(a => `<li>${dot(a.user_id)}<b>${esc(mem(a.user_id).nom)}</b> ${a.fav ? '<span class="heart-key">♥</span>' : ''} ${stars(a.etoiles)}
+        ${a.statut ? `<span class="tag st st-${a.statut}">${STATUTS[a.statut]}</span>` : ''}${a.txt ? `<div class="eq-note">${esc(a.txt)}</div>` : ''}<small class="meta">${ago(a.maj)}</small></li>`).join('')}</ul>`
+      : '<p class="sub">Les autres n’ont encore rien noté ici.</p>'}
+    <ul class="eq-comm">${cm.map(x => `<li>${dot(x.user_id)}<span><b>${esc(mem(x.user_id).nom)}</b> <small class="meta">${ago(x.cree)}</small><br>${esc(x.txt)}</span>
+      ${x.user_id === Eq.me.id ? `<button type="button" class="link" data-uncomment="${x.id}" aria-label="Supprimer mon commentaire">×</button>` : ''}</li>`).join('')}</ul>
+    <form class="eq-form" data-comment="${c.code}"><input id="eqText" maxlength="2000" placeholder="Écrire un commentaire à l’équipe…" aria-label="Commentaire" autocomplete="off"><button class="primary">Envoyer</button></form>`;
+}
+function drawEqBox() {
+  const box = $('eqBox');
+  if (!box || !selected || document.activeElement?.id === 'eqText' && $('eqText').value) return;
+  box.innerHTML = eqBox(byCode.get(selected));
+}
+
+// ---------- onglet Équipe : connexion et vue d'ensemble ----------
+function equipeTab() {
+  const el = $('equipe');
+  if (!Eq.enabled) { el.innerHTML = '<h2>Équipe</h2><p>La base commune n’est pas encore branchée.</p>'; return; }
+  if (!Eq.me) {
+    el.innerHTML = '<h2>Se connecter à l’équipe</h2><p>Touchez votre prénom, puis entrez votre code PIN.</p><p class="sub">Chargement…</p>';
+    Eq.profils().then(ps => {
+      if (Eq.me || !$('equipe').classList.contains('on')) return;
+      el.innerHTML = `<h2>Se connecter à l’équipe</h2><p>Touchez votre prénom, puis entrez votre code PIN pour voir les favoris et notes des autres et partager les vôtres.</p>
+        <div class="profils" role="group" aria-label="Qui êtes-vous ?">${ps.map(p => `<button type="button" class="profil" data-profil="${esc(p.nom)}" style="--c:${esc(p.couleur)}"><span class="who big" style="background:${esc(p.couleur)}">${esc(p.nom[0])}</span>${esc(p.nom)}</button>`).join('')}</div>
+        <form class="login" id="loginForm" hidden><input type="hidden" id="lgNom">
+          <label class="field">Code PIN de <b id="lgWho"></b><input id="lgPin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
+          <button class="primary">Se connecter</button><p class="sub" id="lgErr" role="alert"></p></form>`;
+    }).catch(() => { el.innerHTML = '<h2>Se connecter à l’équipe</h2><p>Connexion à la base impossible pour l’instant. Réessayez plus tard.</p>'; });
+    return;
+  }
+  const codes = [...Eq.avis.keys()].filter(c => byCode.has(c));
+  const members = [...Eq.membres.values()];
+  const rowsEq = codes.map(code => {
+    const list = Eq.avis.get(code), favN = list.filter(a => a.fav).length, rated = list.filter(a => a.etoiles);
+    return { code, list, favN, avg: rated.length ? rated.reduce((s, a) => s + a.etoiles, 0) / rated.length : 0 };
+  }).filter(r => r.favN || r.avg).sort((a, b) => b.favN - a.favN || b.avg - a.avg);
+  const cell = (list, id) => { const a = list.find(x => x.user_id === id); return a ? `${a.fav ? '<span class="heart-key">♥</span> ' : ''}${stars(a.etoiles)}${a.statut ? `<br><span class="tag st st-${a.statut}">${STATUTS[a.statut]}</span>` : ''}` : '<span class="meta">—</span>'; };
+  const recent = [...[...Eq.avis.values()].flat().filter(a => a.txt || a.fav || a.etoiles).map(a => ({ t: a.maj, u: a.user_id, code: a.code, txt: a.txt, a })),
+    ...[...Eq.comm.values()].flat().map(x => ({ t: x.cree, u: x.user_id, code: x.code, txt: x.txt, c: true }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 15);
+  el.innerHTML = `<h2>L’équipe</h2><p>Connecté en tant que <b>${esc(Eq.me.nom)}</b> ${dot(Eq.me.id)} <button type="button" data-logout>Se déconnecter</button></p>
+    <div class="actions"><button data-chip-go="accord" class="primary">♥ Communes aimées par tous</button><button data-chip-go="eq">♥ Favoris de l’équipe sur la carte</button></div>
+    <h3>Favoris et notes de chacun</h3>
+    ${rowsEq.length ? `<div class="scroll"><table class="compare"><thead><tr><th>Commune</th>${members.map(m => `<th>${dot(m.id)} ${esc(m.nom)}</th>`).join('')}</tr></thead><tbody>
+      ${rowsEq.map(r => { const c = byCode.get(r.code); return `<tr class="${accord(r.code) ? 'best' : ''}"><th scope="row"><button class="link" data-code="${c.code}">${esc(c.n)}</button><br><span class="meta">${DEPS[c.d]}${accord(r.code) ? ' · tout le monde aime' : ''}</span></th>${members.map(m => `<td>${cell(r.list, m.id)}</td>`).join('')}</tr>`; }).join('')}
+      </tbody></table></div>` : '<p>Personne n’a encore mis de favori. Touchez ♥ sur une commune.</p>'}
+    <h3>Activité récente</h3>
+    <ul class="eq-comm">${recent.map(r => `<li>${dot(r.u)}<span><b>${esc(mem(r.u).nom)}</b> · <button class="link" data-code="${r.code}">${esc(byCode.get(r.code)?.n ?? r.code)}</button> <small class="meta">${frDate(r.t)}</small><br>${r.c ? '💬 ' : ''}${r.a ? `${r.a.fav ? '♥ ' : ''}${stars(r.a.etoiles)} ` : ''}${esc(r.txt)}</span></li>`).join('') || '<li>Rien pour l’instant.</li>'}</ul>`;
+}
+function acct() {
+  const b = $('acct');
+  b.hidden = !Eq.enabled;
+  b.textContent = Eq.me ? Eq.me.nom : 'Se connecter';
+  b.style.setProperty('--c', Eq.me?.couleur || '#fff');
+  b.classList.toggle('on', !!Eq.me);
+  document.querySelectorAll('[data-chip="eq"],[data-chip="accord"]').forEach(x => { x.hidden = !Eq.me; });
+}
+Eq.onChange = () => { acct(); if (typeof rows !== 'undefined') { refresh(); drawEqBox(); if ($('equipe').classList.contains('on')) equipeTab(); } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Eq.me) Eq.refresh().catch(() => {}); });
+setInterval(() => { if (!document.hidden && Eq.me) Eq.refresh().catch(() => {}); }, 60000);
+
 const stepper = i => `<button class="icon-btn" data-step="-1" aria-label="Commune précédente de la liste" ${i <= 0 ? 'disabled' : ''}>‹</button>
   <span>${i >= 0 ? `${nf(i + 1)} sur ${nf(rows.length)} dans la liste` : 'hors de la liste filtrée'}</span>
   <button class="icon-btn" data-step="1" aria-label="Commune suivante de la liste" ${i < 0 || i >= rows.length - 1 ? 'disabled' : ''}>›</button>
@@ -591,6 +694,7 @@ function select(c, { move = false } = {}) {
         <div class="tile t-zip">Zonage médecins<b>${c.mg ?? '—'}</b>${c.mg === 'ZIP' ? 'prioritaire' : c.mg === 'ZAC' ? 'complémentaire' : 'hors zonage'}</div>
         <div class="tile ${c.frr ? 't-frr' : ''}">Exonération d'impôt<b>${c.frr ? (c.frr === 'plus' ? 'FRR+' : 'FRR') : 'Non'}</b>${c.frr ? esc(FRR[c.frr]) : 'pas classée FRR'}</div>
       </div>
+      <section id="eqBox" class="eq" aria-label="L’équipe">${eqBox(c)}</section>
       <section class="suivi" aria-label="Notre suivi">
         <h3>Où on en est <small id="noteAt">${n.at ? `modifié le ${frDate(n.at)}` : 'gardé dans ce navigateur'}</small></h3>
         <div class="seg" role="group" aria-label="Statut">${Object.entries(STATUTS).map(([k, v]) =>
@@ -700,6 +804,7 @@ function tab(name) {
   else $(name).scrollTop = 0;
   if (name === 'comparer') compare();
   if (name === 'reco') pages();
+  if (name === 'equipe') equipeTab();
 }
 
 function setStatus(code, st) {
@@ -716,6 +821,7 @@ function toggleFav(code) {
   const added = !favs.has(code);
   added ? favs.add(code) : favs.delete(code);
   saveFavs();
+  pushMine(code);
   toast(`${byCode.get(code).n} ${added ? 'ajoutée aux' : 'retirée des'} favoris`);
   refresh();
   document.querySelectorAll(`[data-fav="${code}"]`).forEach(b => {
@@ -1024,6 +1130,15 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.fav) toggleFav(b.dataset.fav);
+  else if (b.dataset.star != null && selected) { const v = +b.dataset.star; setNote(selected, { e: v === noteOf(selected).e ? 0 : v }); drawEqBox(); }
+  else if (b.dataset.profil) {
+    $('lgNom').value = b.dataset.profil; $('lgWho').textContent = b.dataset.profil; $('lgErr').textContent = '';
+    document.querySelectorAll('.profil').forEach(x => x.setAttribute('aria-pressed', x === b));
+    $('loginForm').hidden = false; $('lgPin').value = ''; $('lgPin').focus();
+  }
+  else if ('logout' in b.dataset) { Eq.logout(); toast('Déconnecté'); }
+  else if (b.dataset.uncomment) Eq.uncomment(b.dataset.uncomment).catch(() => toast('Suppression impossible'));
+  else if (b.dataset.chipGo) { Object.keys(chips).forEach(k => { chips[k] = false; }); chips[b.dataset.chipGo] = true; $('q').value = ''; tab('carte'); render(); }
   else if (b.dataset.tab) tab(b.dataset.tab);
   else if (b.dataset.code) goTo(b.dataset.code);
   else if (b.dataset.chip) { chips[b.dataset.chip] = !chips[b.dataset.chip]; $('q').value = ''; render(); }
@@ -1049,6 +1164,24 @@ document.addEventListener('click', e => {
   else if ('intro' in b.dataset) { $('intro').hidden = true; store('msp-intro', '1'); }
 });
 
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (e.target.id === 'loginForm') {
+    try {
+      $('lgErr').textContent = 'Connexion…';
+      await Eq.login($('lgNom').value.trim(), $('lgPin').value.trim());
+      await syncMine(); await Eq.refresh();
+      toast(`Bienvenue ${Eq.me.nom}`);
+      tab('carte');
+    } catch (err) { if ($('lgErr')) $('lgErr').textContent = err.message; }
+  } else if (e.target.dataset.comment) {
+    const txt = $('eqText').value.trim();
+    if (!txt) return;
+    $('eqText').value = '';
+    Eq.comment(e.target.dataset.comment, txt).catch(() => { toast('Commentaire non envoyé'); $('eqText').value = txt; });
+  }
+});
+
 document.addEventListener('keydown', e => {
   const el = e.target instanceof Element ? e.target : document.body;
   const typing = el.matches('input, textarea, select');
@@ -1068,6 +1201,8 @@ $('q').addEventListener('keydown', e => { if (e.key === 'ArrowDown' && rows.leng
 window.addEventListener('beforeprint', () => document.querySelectorAll('#panel details').forEach(d => { d.open = true; }));
 
 if (mobile()) $('legend').open = false;
+acct();
+$('acct').addEventListener('click', () => tab('equipe'));
 drawHomes();
 render();
 if (!stored('msp-intro') && !location.hash) $('intro').hidden = false;

@@ -359,3 +359,30 @@ thead th{background:var(--brand-soft);color:var(--brand-ink)}
   .visit .lines.big{height:60mm}
   .tile,.note{break-inside:avoid}
 }
+
+/* ---------- équipe ---------- */
+.acct{margin-left:auto;border-radius:99px;padding:4px 12px;font-size:13px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.4);color:#fff}
+.acct:hover{background:rgba(255,255,255,.25);color:#fff}
+.acct.on{border-left:6px solid var(--c)}
+.acct[hidden],.chip[hidden]{display:none}
+.who{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;color:#fff;font-size:11px;font-weight:700;margin-right:3px;vertical-align:middle}
+.stars{color:var(--star);letter-spacing:1px;font-size:13px}.stars i{font-style:normal;color:#d5dce0}
+.eq{border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:12px 0;background:#fcfdfd}
+.eq h3{margin:0 0 7px}
+.eq-me{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rate button{border:0;background:none;padding:0 2px;font-size:20px;color:#d5dce0;line-height:1}
+.rate button.on{color:var(--star)}
+.rate button:hover{background:none;color:var(--star)}
+button.link{border:0;background:none;padding:0;color:var(--brand-2);text-decoration:underline}
+.eq-list,.eq-comm{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.eq-list li,.eq-comm li{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;font-size:13px}
+.eq-comm li{flex-wrap:nowrap;align-items:flex-start}.eq-comm li>span{flex:1}
+.eq-note{flex-basis:100%;background:var(--bg);border-radius:var(--r-sm);padding:5px 8px;white-space:pre-wrap}
+.eq-form{display:flex;gap:6px;margin-top:8px}.eq-form input{flex:1;border:1px solid var(--line);border-radius:var(--r-sm);padding:6px 9px}
+.login{display:grid;gap:10px;max-width:280px}.login input{border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;width:100%}
+.fav-icon.team{font-size:17px}
+.profils{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}
+.profil{display:flex;align-items:center;gap:10px;padding:10px 18px;border-radius:99px;font-size:16px;border:2px solid var(--line)}
+.profil[aria-pressed="true"]{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
+.who.big{width:30px;height:30px;font-size:16px;margin:0}
+.login[hidden]{display:none}
