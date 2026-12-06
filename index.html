@@ -13,7 +13,7 @@
 <title>Où monter notre maison de santé ?</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d4f5c'/%3E%3Cpath d='M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -24,6 +24,10 @@
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6m0-10v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5M3 16l9 5 9-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.5 3.5 5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5m11-5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -34,12 +38,18 @@
   </div>
   <nav id="tabs" aria-label="Sections">
     <button data-tab="carte" class="on"><svg><use href="#i-map"/></svg>Carte</button>
-    <button data-tab="reco"><svg><use href="#i-star"/></svg>Mes pistes</button>
+    <button data-tab="reco"><svg><use href="#i-star"/></svg>Pistes<span class="long">suggérées</span></button>
     <button data-tab="comparer"><svg><use href="#i-cols"/></svg>Comparer <span class="pill" id="cmpN">0</span></button>
-    <button data-tab="equipe" id="tabEquipe"><svg><use href="#i-cols"/></svg>Équipe</button>
+    <button data-tab="discussion"><svg><use href="#i-chat"/></svg>Discussion <span class="pill" id="msgN" hidden></span></button>
+    <button data-tab="equipe" id="tabEquipe"><svg><use href="#i-users"/></svg>Équipe</button>
+    <button data-tab="metiers" class="nav-extra"><svg><use href="#i-case"/></svg>Métiers &amp; aides</button>
+    <button data-tab="methode" class="nav-extra"><svg><use href="#i-info"/></svg>Méthode</button>
+    <button type="button" class="nav-more" data-navmore aria-expanded="false"><svg><use href="#i-dots"/></svg>Plus</button>
+  </nav>
+  <div id="moreMenu" class="more-menu" hidden>
     <button data-tab="metiers"><svg><use href="#i-case"/></svg>Métiers &amp; aides</button>
     <button data-tab="methode"><svg><use href="#i-info"/></svg>Méthode</button>
-  </nav>
+  </div>
   <button type="button" id="acct" class="acct" hidden>Se connecter</button>
 </header>
 
@@ -53,11 +63,13 @@
         <kbd title="Raccourci clavier">/</kbd>
       </div>
       <div class="chips" role="group" aria-label="Filtres rapides">
-        <button class="chip" data-chip="reco" aria-pressed="false">★ Mes pistes</button>
+        <button class="chip" data-chip="reco" aria-pressed="false" title="Communes que j'ai étudiées une à une">★ Pistes suggérées</button>
         <button class="chip" data-chip="fav" aria-pressed="false">♥ Favoris</button>
         <button class="chip" data-chip="suivi" aria-pressed="false">✎ Suivies</button>
         <button class="chip" data-chip="eq" aria-pressed="false" hidden title="Communes mises en favori par au moins un membre de l'équipe">♥ Équipe</button>
         <button class="chip" data-chip="accord" aria-pressed="false" hidden title="Communes que tous les membres ont mises en favori">♥ Tous d’accord</button>
+        <button class="chip" data-chip="msg" aria-pressed="false" hidden title="Communes dont l'équipe a parlé">💬 Discutées</button>
+        <button class="chip" data-chip="zones" aria-pressed="false" hidden title="Communes situées dans les zones souhaitées par l'équipe (réglage dans « Nos zones » sur la carte)">◎ Dans nos zones</button>
         <button class="chip" data-chip="frr" aria-pressed="false">Impôts FRR</button>
         <button class="chip" data-chip="chu" aria-pressed="false">CHU à portée</button>
         <button class="chip" data-chip="athle" aria-pressed="false" title="Au moins un club de la Fédération française d'athlétisme à moins de 10 km">Club d’athlé à 10 km</button>
@@ -151,16 +163,21 @@
 
   <div id="mapwrap">
     <div id="map"></div>
+    <button type="button" id="mSearch" class="m-search"><svg aria-hidden="true"><use href="#i-search"/></svg>Chercher une commune</button>
     <div id="intro" class="intro" hidden>
       <b>Comment s’en servir</b>
       <ol>
-        <li>Filtrez à gauche : zonages, temps d’accès à l’hôpital, taille.</li>
-        <li>Cliquez un point (ou une ligne) pour ouvrir la fiche de la commune.</li>
-        <li>Touchez ♥ pour la garder, notez où vous en êtes (à appeler, visitée…), puis comparez et partagez.</li>
+        <li class="pc">Filtrez à gauche : zonages, temps d’accès à l’hôpital, taille.</li>
+        <li class="tel">Touchez « Voir la liste » pour chercher une commune et régler les filtres.</li>
+        <li><span class="pc">Cliquez</span><span class="tel">Touchez</span> un point pour ouvrir la fiche de la commune.</li>
+        <li>Touchez ♥ pour la garder, donnez votre avis (étoiles, à appeler, visitée…) et discutez-en avec l’équipe.</li>
+        <li>Tracez vos zones préférées avec le bouton <b>Nos zones</b> de la carte.</li>
       </ol>
-      <p class="sub">Astuce : <kbd>/</kbd> pour chercher, <kbd>↑</kbd> <kbd>↓</kbd> pour passer d’une commune à l’autre.</p>
+      <p class="sub pc">Astuce : <kbd>/</kbd> pour chercher, <kbd>↑</kbd> <kbd>↓</kbd> pour passer d’une commune à l’autre.</p>
       <button class="primary" data-intro>C’est parti</button>
     </div>
+    <section id="zpanel" class="zpanel" hidden aria-label="Nos zones"></section>
+    <div id="zbar" class="zbar" hidden role="status"></div>
     <details id="legend" open>
       <summary><svg aria-hidden="true"><use href="#i-layers"/></svg>Calques et légende</summary>
       <label class="field">Fond de carte
@@ -192,7 +209,7 @@
       <label class="check"><input type="checkbox" id="lChu" checked><span class="hosp chu">CHU</span> Hôpital universitaire</label>
       <label class="check"><input type="checkbox" id="lCh" checked><span class="hosp ch">CH</span> Centre hospitalier</label>
       <label class="check"><input type="checkbox" id="lMsp"><span class="msp-key">+</span> Maisons de santé existantes</label>
-      <div class="keys"><span><span class="star-key">★</span> Mes pistes</span><span><span class="heart-key">♥</span> Vos favoris</span></div>
+      <div class="keys"><span><span class="star-key">★</span> Pistes suggérées</span><span><span class="heart-key">♥</span> Vos favoris</span></div>
     </details>
     <article id="panel" hidden aria-label="Fiche de la commune"></article>
   </div>
@@ -201,6 +218,7 @@
 
 <section id="reco" class="tab doc"></section>
 <section id="comparer" class="tab doc"></section>
+<section id="discussion" class="tab doc"></section>
 <section id="equipe" class="tab doc"></section>
 <section id="metiers" class="tab doc"></section>
 <section id="methode" class="tab doc"></section>
@@ -213,10 +231,10 @@
 <script src="prix.js?v=7"></script>
 <script src="extra.js?v=7"></script>
 <script src="trajets.js?v=1"></script>
-<script src="equipe.js?v=3"></script>
+<script src="equipe.js?v=4"></script>
 <script src="score.js?v=8"></script>
 <script src="content.js?v=8"></script>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js?v=2').catch(() => {});</script>
 </body>
 </html>

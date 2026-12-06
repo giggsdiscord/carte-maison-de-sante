@@ -18,7 +18,7 @@ const hopMin = c => Math.min(c.ch ? c.ch[1] : 999, c.chu ? c.chu[1] : 999);
 const min = x => x ? `${x[1]} min` : '—';
 const mobile = () => matchMedia('(max-width:760px)').matches;
 const pros = () => ({ mg: $('pMg').checked, mk: $('pMk').checked, ide: $('pIde').checked });
-const sc = c => score(c, pros()).s;
+const sc = c => Math.max(0, Math.min(100, score(c, pros()).s + zoneAdj(c))); // score + bonus des zones de l'équipe
 const scBucket = s => s >= 75 ? 3 : s >= 65 ? 2 : s >= 50 ? 1 : 0;
 const P_DEF = { pMg: true, pMk: true, pIde: false }; // métiers comptés dans le score par défaut
 
@@ -67,9 +67,26 @@ const teamFavs = code => (Eq.avis.get(code) || []).filter(a => a.fav);
 const mem = id => Eq.membres.get(id) || { nom: '?', couleur: '#8a989f' };
 const dot = id => `<span class="who" style="background:${esc(mem(id).couleur)}" title="${esc(mem(id).nom)}">${esc(mem(id).nom[0])}</span>`;
 const stars = n => n ? `<span class="stars" title="${n} sur 5">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>` : '';
+// connecté : mes favoris et notes en ligne font foi sur tous mes appareils (ordinateur, téléphone…)
+const myAvis = () => new Map([...Eq.avis.values()].flat().filter(a => a.user_id === Eq.me.id).map(a => [a.code, a]));
+let syncing = false; // pendant la connexion, le local n'a pas encore été envoyé : on n'y touche pas
+function applyMine() {
+  if (!Eq.me || Eq.mustChange() || syncing) return;
+  const mine = myAvis();
+  for (const code of [...favs]) if (!mine.get(code)?.fav) favs.delete(code); // retiré depuis un autre appareil
+  for (const code of Object.keys(notes)) if (!mine.has(code)) delete notes[code];
+  for (const [code, a] of mine) {
+    if (!byCode.has(code)) continue;
+    a.fav ? favs.add(code) : favs.delete(code);
+    const n = { ...noteOf(code) };
+    n.st = a.statut || undefined; n.txt = a.txt || undefined; n.e = a.etoiles || undefined;
+    if (n.st || n.txt || n.e) notes[code] = { ...n, at: a.maj.slice(0, 10) }; else delete notes[code];
+  }
+  saveFavs(); saveNotes();
+}
 // à la connexion : ce que l'équipe a déjà de moi remplace le local ; le reste du local part en ligne
 async function syncMine() {
-  const mine = new Map((Eq.avis ? [...Eq.avis.values()].flat() : []).filter(a => a.user_id === Eq.me.id).map(a => [a.code, a]));
+  const mine = myAvis();
   for (const [code, a] of mine) {
     if (!byCode.has(code)) continue;
     a.fav ? favs.add(code) : favs.delete(code);
@@ -312,7 +329,7 @@ async function drawZones() {
       const [code, name, mg, mk, ide, geometry] = z;
       const poly = L.polygon(geometry, { color: '#fff', weight: .6, fillOpacity: .72 })
         .bindTooltip(`<b>${esc(name)}</b><br>Médecins : ${mg ?? '—'}<br>Kinés : ${MK[mk] ?? '—'}<br>Infirmiers : ${IDE[ide] ?? '—'}`, { sticky: true })
-        .on('click', () => byCode.has(code) ? select(byCode.get(code)) : toast(`${name} : hors des communes candidates`));
+        .on('click', e => zPicking() ? zClick(e.latlng) : byCode.has(code) ? select(byCode.get(code)) : toast(`${name} : hors des communes candidates`));
       return { poly, mg, mk, ide };
     });
     zoneLayer = L.layerGroup(zonePolys.map(z => z.poly));
@@ -326,11 +343,156 @@ async function drawZones() {
   drawMap(); // les points sont redessinés après les aplats, donc au-dessus
 }
 
+// ---------- zones souhaitées par l'équipe (table zones, voir equipe.js) ----------
+const NIVEAUX = { adore: 'J’adore', ok: 'Pourquoi pas', non: 'Surtout pas' };
+map.createPane('eqzones').style.zIndex = 380; // sous les points des communes
+map.getPane('eqzones').style.pointerEvents = 'none';
+const zoneRenderer = L.svg({ pane: 'eqzones' });
+const eqZoneLayer = L.layerGroup().addTo(map), zDraftLayer = L.layerGroup().addTo(map);
+let zShow = stored('msp-zshow') !== '0', zNeed = stored('msp-zneed') || 'tous', zScore = stored('msp-zscore') !== '0';
+const zDraft = { lvl: 'adore', centre: null, rayon: 20 };
+let zTrace = null, zSug = [];
+const kmBetween = (a, b) => { const k = Math.PI / 180, x = (b[1] - a[1]) * k * Math.cos((a[0] + b[0]) / 2 * k), y = (b[0] - a[0]) * k; return Math.hypot(x, y) * 6371; };
+function inPoly([la, lo], pts) {
+  let ins = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [yi, xi] = pts[i], [yj, xj] = pts[j];
+    if ((yi > la) !== (yj > la) && lo < (xj - xi) * (la - yi) / (yj - yi) + xi) ins = !ins;
+  }
+  return ins;
+}
+const inZone = (c, z) => z.pts ? inPoly(c.p, z.pts) : kmBetween(c.p, [z.lat, z.lon]) <= z.rayon;
+// zones qui contiennent chaque commune, recalculées quand la liste des zones change
+let zCache = new Map(), zCacheOf = null;
+function zonesAt(code) {
+  if (!Eq.me) return [];
+  if (zCacheOf !== Eq.zones) {
+    zCacheOf = Eq.zones; zCache = new Map();
+    for (const z of Eq.zones) for (const c of DATA.communes) if (inZone(c, z)) (zCache.get(c.code) || zCache.set(c.code, []).get(c.code)).push(z);
+  }
+  return zCache.get(code) || [];
+}
+const zVoters = () => new Set(Eq.zones.filter(z => z.niveau !== 'non').map(z => z.user_id));
+// « Dans nos zones » : dans les zones positives de tous ceux qui en ont tracé (ou d'au moins 2, ou 1), jamais dans une zone « surtout pas »
+function inOurZones(c) {
+  const zs = zonesAt(c.code);
+  if (!zs.length || zs.some(z => z.niveau === 'non')) return false;
+  const who = new Set(zs.map(z => z.user_id)), voters = zVoters().size;
+  return who.size >= Math.min(zNeed === 'tous' ? voters : +zNeed, voters);
+}
+// bonus au score : +5 par personne qui adore la zone (+10 au plus), −15 dans une zone « surtout pas »
+function zoneAdj(c) {
+  if (!zScore || !Eq.me || !Eq.zones.length) return 0;
+  const zs = zonesAt(c.code);
+  if (zs.some(z => z.niveau === 'non')) return -15;
+  return Math.min(10, 5 * new Set(zs.filter(z => z.niveau === 'adore').map(z => z.user_id)).size);
+}
+const zStyle = (col, lvl) => ({ renderer: zoneRenderer, interactive: false, color: lvl === 'non' ? '#b4232c' : col, weight: lvl === 'adore' ? 2.5 : 1.8,
+  dashArray: lvl === 'ok' ? '8 6' : lvl === 'non' ? '2 7' : null, fillColor: lvl === 'non' ? '#b4232c' : col, fillOpacity: lvl === 'non' ? .1 : lvl === 'adore' ? .16 : .07 });
+const zShape = (z, style) => z.pts ? L.polygon(z.pts, style) : L.circle([z.lat, z.lon], { ...style, radius: z.rayon * 1000 });
+function drawEqZones() {
+  eqZoneLayer.clearLayers();
+  if (zShow && Eq.me) for (const z of Eq.zones) zShape(z, zStyle(mem(z.user_id).couleur, z.niveau)).addTo(eqZoneLayer);
+}
+// brouillon : cercle ou forme en cours, en pointillés
+function drawDraft() {
+  zDraftLayer.clearLayers();
+  const st = { ...zStyle(Eq.me?.couleur || '#0d4f5c', zDraft.lvl), dashArray: '4 4', weight: 2.5 };
+  if (zTrace) {
+    if (zTrace.length) (zTrace.length > 2 ? L.polygon(zTrace, st) : L.polyline(zTrace, st)).addTo(zDraftLayer);
+    zTrace.forEach(p => L.circleMarker(p, { renderer: zoneRenderer, radius: 4, color: '#10222b', weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(zDraftLayer));
+  } else if (zDraft.centre && !$('zpanel').hidden) L.circle([zDraft.centre.lat, zDraft.centre.lon], { ...st, radius: zDraft.rayon * 1000 }).addTo(zDraftLayer);
+}
+const zPicking = () => !!zTrace || !$('zpanel').hidden;
+let zLast = 0;
+// clic sur la carte (ou sur un point) pendant que « Nos zones » est ouvert : centre du cercle ou coin de la forme
+function zClick(ll, c) {
+  if (Date.now() - zLast < 120) return;
+  zLast = Date.now();
+  const p = c ? c.p : [ll.lat, ll.lng];
+  if (zTrace) { zTrace.push([+p[0].toFixed(5), +p[1].toFixed(5)]); drawDraft(); zBar(); return; }
+  if (!c) { // commune candidate la plus proche, pour donner un nom au point
+    let best = null, d = 6;
+    for (const o of DATA.communes) { const k = kmBetween(p, o.p); if (k < d) { d = k; best = o; } }
+    c = best;
+  }
+  zDraft.centre = { lat: +p[0].toFixed(5), lon: +p[1].toFixed(5), nom: c ? c.n : 'Point choisi' };
+  zPanel(); drawDraft();
+}
+function zBar() {
+  $('zbar').hidden = !zTrace;
+  if (!zTrace) return;
+  $('zbar').innerHTML = `<span>Touchez la carte pour poser les coins de la zone (${zTrace.length} posé${zTrace.length > 1 ? 's' : ''}, 3 au moins).</span>
+    <button type="button" data-ztrace="undo" ${zTrace.length ? '' : 'disabled'}>Retirer le dernier</button>
+    <button type="button" class="primary" data-ztrace="done" ${zTrace.length > 2 ? '' : 'disabled'}>Terminer</button>
+    <button type="button" data-ztrace="cancel">Annuler</button>`;
+}
+function zPanel() {
+  const el = $('zpanel');
+  if (el.hidden) return;
+  const a = document.activeElement;
+  if (a && el.contains(a) && a.matches('input[type=search],input[type=text]') && a.value) return; // ne pas effacer la frappe
+  const head = '<header><b>Nos zones</b><button type="button" class="icon-btn" data-zclose aria-label="Fermer">✕</button></header>';
+  if (!Eq.me) { el.innerHTML = `${head}<p>Chacun trace sur la carte où il aimerait s’installer, et le site montre où vos envies se recoupent. Les zones sont partagées : connectez-vous d’abord.</p><button class="primary" data-tab="equipe">Se connecter</button>`; return; }
+  const byMember = [...Eq.membres.values()].map(m => [m, Eq.zones.filter(z => z.user_id === m.id)]).filter(([, zs]) => zs.length);
+  const ctr = zDraft.centre;
+  el.innerHTML = `${head}
+    <p class="sub">Chacun trace où il aimerait s’installer. Là où vos zones se recoupent, la couleur fonce.</p>
+    <h4>Ajouter une zone</h4>
+    <div class="seg" role="group" aria-label="Envie">${Object.entries(NIVEAUX).map(([k, v]) => `<button type="button" class="z-${k}" data-zlvl="${k}" aria-pressed="${zDraft.lvl === k}">${v}</button>`).join('')}</div>
+    <div class="zadd">
+      <input type="search" id="zQ" placeholder="Centre : une commune, ou touchez la carte" autocomplete="off" aria-label="Centre de la zone">
+      <ul id="zSug" hidden></ul>
+      ${ctr ? `<p class="zctr">Centre : <b>${esc(ctr.nom)}</b></p>` : ''}
+      <label class="field">Rayon : <output id="zROut">${zDraft.rayon} km</output><input type="range" id="zR" min="5" max="60" step="5" value="${zDraft.rayon}"></label>
+      <input type="text" id="zNom" maxlength="80" placeholder="Nom (facultatif), par ex. « Autour d’Annecy »" aria-label="Nom de la zone">
+      <div class="actions"><button type="button" class="primary" data-zsave ${ctr ? '' : 'disabled'}>Ajouter ce cercle</button><button type="button" data-ztrace="start">Tracer une forme à la main</button></div>
+    </div>
+    <h4>Les zones de chacun</h4>
+    ${byMember.length ? `<ul class="zlist">${byMember.map(([m, zs]) => zs.map(z => `<li>${dot(m.id)}<button type="button" class="link" data-zfit="${z.id}">${esc(z.nom)}</button>
+      <span class="tag z-${z.niveau}">${NIVEAUX[z.niveau]}</span><small class="meta">${z.pts ? 'forme' : `${z.rayon} km`}</small>
+      ${m.id === Eq.me.id ? `<button type="button" class="link del" data-zdel="${z.id}" aria-label="Supprimer la zone ${esc(z.nom)}">×</button>` : ''}</li>`).join('')).join('')}</ul>`
+      : '<p class="sub">Personne n’a encore tracé de zone.</p>'}
+    <h4>Réglages</h4>
+    <label class="check"><input type="checkbox" id="zShow" ${zShow ? 'checked' : ''}> Afficher les zones sur la carte</label>
+    <label class="field">La puce « Dans nos zones » garde les communes
+      <select id="zNeed"><option value="tous">dans les zones de tous ceux qui en ont tracé</option><option value="2">dans les zones d’au moins 2 personnes</option><option value="1">dans la zone d’au moins 1 personne</option></select></label>
+    <label class="check"><input type="checkbox" id="zScore" ${zScore ? 'checked' : ''}> Les zones comptent dans le score : +5 par personne qui adore (+10 au plus), −15 en zone « surtout pas »</label>
+    <div class="actions"><button type="button" class="primary" data-chip-go="zones">Voir les communes dans nos zones</button></div>`;
+  $('zNeed').value = zNeed;
+}
+function zOpen(open = $('zpanel').hidden) {
+  $('zpanel').hidden = !open;
+  $('intro').hidden = true;
+  document.querySelector('.zbtn')?.setAttribute('aria-pressed', open);
+  if (open) zPanel();
+  drawDraft();
+}
+async function zSave(z) {
+  try { await Eq.addZone(z); toast('Zone ajoutée'); zDraft.centre = null; }
+  catch { toast('Zone non enregistrée, réessayez'); }
+  zPanel(); drawDraft();
+}
+// bouton « Nos zones » sur la carte
+L.Control.Zones = L.Control.extend({
+  options: { position: 'topleft' },
+  onAdd() {
+    const b = L.DomUtil.create('button', 'zbtn');
+    b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = '<svg aria-hidden="true"><use href="#i-pen"/></svg>Nos zones';
+    L.DomEvent.disableClickPropagation(b);
+    L.DomEvent.on(b, 'click', e => { L.DomEvent.preventDefault(e); zOpen(); });
+    return b;
+  },
+});
+if (Eq.enabled) new L.Control.Zones().addTo(map);
+map.on('click', e => { if (zPicking()) zClick(e.latlng); });
+
 // ---------- filtres et liste ----------
-const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false, eq: false, accord: false };
+const chips = { reco: false, fav: false, suivi: false, frr: false, chu: false, athle: false, eq: false, accord: false, msg: false, zones: false };
 // communes aimées par tous les membres (au moins deux)
-const QUICK = ['reco', 'fav', 'suivi', 'eq', 'accord']; // filtres rapides qui remplacent tous les autres
-const CHIP_LABEL = { reco: '★ Mes pistes', fav: '♥ Favoris', suivi: '✎ Suivies', eq: '♥ Équipe', accord: '♥ Tous d’accord' };
+const QUICK = ['reco', 'fav', 'suivi', 'eq', 'accord', 'msg']; // filtres rapides qui remplacent tous les autres
+const CHIP_LABEL = { reco: '★ Pistes suggérées', fav: '♥ Favoris', suivi: '✎ Suivies', eq: '♥ Équipe', accord: '♥ Tous d’accord', msg: '💬 Discutées' };
 const accord = code => Eq.membres.size > 1 && teamFavs(code).length === Eq.membres.size;
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-'’ ]+/g, ' ');
 const DEFAULTS = { tMax: '40', mgZ: 'ZIP,ZAC', mkZ: '', pop: '0-100000', dep: '', noMsp: true };
@@ -339,15 +501,15 @@ let shown = 40, rows = [], selected = null;
 function filtered() {
   const q = norm($('q').value.trim());
   if (q) return DATA.communes.filter(c => norm(c.n).includes(q) || c.cp.startsWith(q));
-  if (chips.reco || chips.fav || chips.suivi || chips.eq || chips.accord) return DATA.communes.filter(c =>
+  if (QUICK.some(k => chips[k])) return DATA.communes.filter(c =>
     (chips.reco && picks.has(c.code)) || (chips.fav && favs.has(c.code)) || (chips.suivi && notes[c.code]) ||
-    (chips.eq && teamFavs(c.code).length) || (chips.accord && accord(c.code)));
+    (chips.eq && teamFavs(c.code).length) || (chips.accord && accord(c.code)) || (chips.msg && Eq.comm.has(c.code)));
   const tMax = +$('tMax').value, zones = $('mgZ').value.split(','), dep = $('dep').value, noMsp = $('noMsp').checked;
   const kine = $('mkZ').value ? $('mkZ').value.split(',').map(Number) : null;
   const [lo, hi] = $('pop').value.split('-').map(Number), pmax = +$('prixMax').value || Infinity;
   const hMax = +$('hMax').value < 120 && ready().length ? +$('hMax').value : null;
   return DATA.communes.filter(c =>
-    (!hMax || teamMax(c) <= hMax) && (!chips.athle || ex(c).cl?.ath10 > 0) &&
+    (!hMax || teamMax(c) <= hMax) && (!chips.athle || ex(c).cl?.ath10 > 0) && (!chips.zones || inOurZones(c)) &&
     (chips.chu ? (c.chu ? c.chu[1] : 999) : hopMin(c)) <= tMax && zones.includes(c.mg) && c.pop >= lo && c.pop < hi &&
     (pmax === Infinity || (prix(c, 'm')?.p ?? Infinity) <= pmax) &&
     (!dep || c.d === dep) && !(noMsp && c.msp.length) && !(chips.frr && !c.frr) && (!kine || kine.includes(c.mk)));
@@ -366,10 +528,10 @@ function drawMap() {
     const style = zone
       ? { radius: radius(scBucket(s)) - 1.5, weight: 1.5, color: '#10222b', fillColor: '#fff', fillOpacity: out ? .4 : 1 }
       : { radius: radius(b), weight: 1.2, color: '#fff', fillColor: b == null ? NONE : RAMP[b], fillOpacity: out ? .3 : .93 };
-    L.circleMarker(c.p, style).bindTooltip(tip(c, s)).on('click', () => select(c)).addTo(dots);
+    L.circleMarker(c.p, style).bindTooltip(tip(c, s)).on('click', e => zPicking() ? zClick(e.latlng, c) : select(c)).addTo(dots);
     const fav = favs.has(c.code), pick = picks.has(c.code), tf = Eq.me ? teamFavs(c.code).filter(a => a.user_id !== Eq.me.id) : [];
     if (fav || pick || tf.length) L.marker(c.p, { icon: fav ? divIcon('fav-icon', '♥', 20) : tf.length ? divIcon('fav-icon team', `<span style="color:${esc(mem(tf[0].user_id).couleur)}">♥</span>`, 20) : divIcon('star-icon', '★', 22), zIndexOffset: 1000, alt: c.n })
-      .bindTooltip(tip(c, s) + (tf.length ? `<br>♥ ${tf.map(a => esc(mem(a.user_id).nom)).join(', ')}` : '')).on('click', () => select(c)).addTo(marks);
+      .bindTooltip(tip(c, s) + (tf.length ? `<br>♥ ${tf.map(a => esc(mem(a.user_id).nom)).join(', ')}` : '')).on('click', e => zPicking() ? zClick(e.latlng, c) : select(c)).addTo(marks);
   }
 }
 
@@ -378,6 +540,9 @@ function drawList() {
     : chips.suivi ? 'Aucune commune suivie. Ouvrez une fiche et choisissez « À étudier », « À appeler »…'
     : chips.accord ? 'Aucune commune n’est encore aimée par tous les membres.'
     : chips.eq ? 'Personne dans l’équipe n’a encore mis de favori.'
+    : chips.msg ? 'L’équipe n’a encore parlé d’aucune commune. Écrivez un commentaire en bas d’une fiche.'
+    : chips.zones && !Eq.zones.length ? 'Personne n’a encore tracé de zone : touchez « Nos zones » sur la carte.'
+    : chips.zones ? 'Aucune commune ne correspond dans vos zones. Élargissez les filtres ou le réglage de « Nos zones ».'
     : 'Aucune commune ne correspond. Élargissez les filtres.';
   const quickOn = QUICK.some(k => chips[k]) && !$('q').value.trim();
   const emptyBtn = quickOn ? ' <button type="button" class="primary" data-unquick>Retirer le filtre</button>' : '';
@@ -386,7 +551,7 @@ function drawList() {
       <span class="sc b${scBucket(s)}" title="Score sur 100">${s}</span>
       <span><strong>${picks.has(c.code) ? '★ ' : ''}${esc(c.n)}</strong>
         <span class="meta">${DEPS[c.d]} · ${nf(c.pop)} hab.</span>
-        <span class="tags">${Eq.me ? (Eq.avis.get(c.code) || []).filter(a => a.fav).map(a => dot(a.user_id)).join('') : ''}${stTag(c.code)}<span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
+        <span class="tags">${Eq.me ? (Eq.avis.get(c.code) || []).filter(a => a.fav).map(a => dot(a.user_id)).join('') : ''}${msgTag(c.code)}${stTag(c.code)}<span class="tag ${c.mg === 'ZIP' ? 'zip' : ''}">${c.mg ?? '?'}</span>${c.frr ? '<span class="tag frr">FRR</span>' : ''}
           <span class="tag">CH ${min(c.ch)}</span><span class="tag">CHU ${min(c.chu)}</span>${prix(c, 'm') ? `<span class="tag" title="Prix médian des maisons">${dec(prix(c, 'm').p / 1000)} k€/m²</span>` : ''}${teamMax(c) != null ? `<span class="tag team" title="Trajet le plus long parmi vos domiciles">Équipe ≤ ${hm(teamMax(c))}</span>` : ''}${$('sort').value === 'ste' && ste(c) ? `<span class="tag team" title="En voiture, sans trafic">St-Étienne ${hm(ste(c)[0])}</span>` : ''}</span>
       </span>
     </button>${heart(c.code)}</li>`).join('') || `<li class="empty">${emptyText}${emptyBtn}</li>`;
@@ -431,7 +596,7 @@ function render(keepPage) {
   rows = filtered().map(c => ({ c, s: sc(c) }));
   rows.sort(sort === 'name' ? (a, b) => a.c.n.localeCompare(b.c.n, 'fr') : (a, b) => key(a) - key(b) || b.s - a.s);
 
-  const q = $('q').value.trim(), overridden = q || chips.reco || chips.fav || chips.suivi;
+  const q = $('q').value.trim(), overridden = q || QUICK.some(k => chips[k]);
   const note = q ? ' · recherche dans toutes les communes' : overridden ? ' · autres filtres ignorés' : '';
   $('count').textContent = `${nf(rows.length)} commune${rows.length > 1 ? 's' : ''}${note}`;
   const changed = Object.entries(DEFAULTS).filter(([k, v]) => !['mgZ', 'mkZ'].includes(k) && (k === 'noMsp' ? $(k).checked : $(k).value) !== v).length +
@@ -607,23 +772,88 @@ function visite(c) {
 function eqBox(c) {
   if (!Eq.enabled) return '';
   if (!Eq.me) return `<h3>L’équipe</h3><p class="sub">Connectez-vous pour voir les favoris, notes et commentaires des autres. <button type="button" data-tab="equipe">Se connecter</button></p>`;
-  const me = noteOf(c.code), o = others(c.code), ago = iso => frDate(iso);
-  const cm = Eq.comm.get(c.code) || [];
+  const o = others(c.code), ago = iso => frDate(iso);
+  const cm = Eq.comm.get(c.code) || [], zs = zonesAt(c.code);
   return `<h3>L’équipe <small class="h-sub">${Eq.membres.size} membres</small></h3>
-    <div class="eq-me">${dot(Eq.me.id)}<b>Ma note</b><span class="rate" role="group" aria-label="Ma note sur 5">${[1, 2, 3, 4, 5].map(i =>
-      `<button type="button" data-star="${i}" class="${i <= (me.e || 0) ? 'on' : ''}" aria-label="${i} sur 5">★</button>`).join('')}</span>
-      ${me.e ? '<button type="button" class="link" data-star="0">effacer</button>' : ''}</div>
+    ${Eq.zones.length ? (zs.length ? `<p class="zline">◎ Dans les zones : ${zs.map(z => `<span>${dot(z.user_id)}${esc(z.nom)} <span class="tag z-${z.niveau}">${NIVEAUX[z.niveau]}</span></span>`).join(' ')}</p>`
+      : '<p class="sub">◎ Dans aucune des zones tracées par l’équipe.</p>') : ''}
     ${o.length ? `<ul class="eq-list">${o.map(a => `<li>${dot(a.user_id)}<b>${esc(mem(a.user_id).nom)}</b> ${a.fav ? '<span class="heart-key">♥</span>' : ''} ${stars(a.etoiles)}
         ${a.statut ? `<span class="tag st st-${a.statut}">${STATUTS[a.statut]}</span>` : ''}${a.txt ? `<div class="eq-note">${esc(a.txt)}</div>` : ''}<small class="meta">${ago(a.maj)}</small></li>`).join('')}</ul>`
       : '<p class="sub">Les autres n’ont encore rien noté ici.</p>'}
-    <ul class="eq-comm">${cm.map(x => `<li>${dot(x.user_id)}<span><b>${esc(mem(x.user_id).nom)}</b> <small class="meta">${ago(x.cree)}</small><br>${esc(x.txt)}</span>
+    <h4 id="eqComm">💬 Discussion sur ${esc(c.n)}${cm.length ? ` <small class="h-sub">${cm.length} message${cm.length > 1 ? 's' : ''}</small>` : ''}</h4>
+    <ul class="eq-comm">${cm.map(x => `<li>${dot(x.user_id)}<span><b>${esc(mem(x.user_id).nom)}</b> <small class="meta">${when(x.cree)}</small><br>${rich(x.txt)}</span>
       ${x.user_id === Eq.me.id ? `<button type="button" class="link" data-uncomment="${x.id}" aria-label="Supprimer mon commentaire">×</button>` : ''}</li>`).join('')}</ul>
-    <form class="eq-form" data-comment="${c.code}"><input id="eqText" maxlength="2000" placeholder="Écrire un commentaire à l’équipe…" aria-label="Commentaire" autocomplete="off"><button class="primary">Envoyer</button></form>`;
+    <form class="eq-form" data-comment="${c.code}"><input id="eqText" maxlength="2000" placeholder="Écrire à l’équipe sur ${esc(c.n)}…" aria-label="Commentaire" autocomplete="off"><button class="primary">Envoyer</button></form>`;
 }
+const rateBtns = code => { const e = noteOf(code).e || 0; return [1, 2, 3, 4, 5].map(i =>
+  `<button type="button" data-star="${i}" class="${i <= e ? 'on' : ''}" aria-label="${i} sur 5">★</button>`).join('') + (e ? '<button type="button" class="link" data-star="0">effacer</button>' : ''); };
+const noteAtTxt = code => { const at = noteOf(code).at; return `${Eq.me ? 'partagé avec l’équipe' : 'gardé dans ce navigateur'}${at ? ` · modifié le ${frDate(at)}` : ''}`; };
 function drawEqBox() {
   const box = $('eqBox');
   if (!box || !selected || document.activeElement?.id === 'eqText' && $('eqText').value) return;
   box.innerHTML = eqBox(byCode.get(selected));
+}
+
+// ---------- discussion : fil général, sujets, réponses et commentaires des communes ----------
+const SUJETS = ['Financement', 'Statut juridique', 'Locaux', 'Visites prévues', 'Organisation'];
+const lastSeen = () => stored('msp-vu') || '1970';
+const unread = () => Eq.me ? Eq.msgs.filter(m => m.user_id !== Eq.me.id && m.cree > lastSeen()) : [];
+function msgBadge() { const n = unread().length; $('msgN').textContent = n; $('msgN').hidden = !n; }
+// tout est lu : on retient la date du dernier message (date du serveur, pas de l'ordinateur)
+function markSeen() { store('msp-vu', Eq.msgs.reduce((t, m) => m.cree > t ? m.cree : t, lastSeen())); msgBadge(); }
+const msgTag = code => {
+  const cm = Eq.me && Eq.comm.get(code);
+  if (!cm) return '';
+  const fresh = cm.some(m => m.user_id !== Eq.me.id && m.cree > lastSeen());
+  return `<span class="tag msg${fresh ? ' new' : ''}" title="${fresh ? 'Nouveaux messages' : 'Messages de l’équipe'}">💬 ${cm.length}</span>`;
+};
+// « #Nom-de-commune » dans un message devient un lien vers sa fiche
+const byName = new Map();
+for (const c of DATA.communes) { const k = norm(c.n); if (!byName.has(k)) byName.set(k, c); }
+const rich = s => esc(s).replace(/#([\p{L}\p{N}][\p{L}\p{N}'’_-]*)/gu, (m, w) => {
+  const c = byName.get(norm(w.replace(/_/g, ' ')).trim());
+  return c ? `<button type="button" class="link" data-code="${c.code}">${esc(c.n)}</button>` : m;
+});
+const when = iso => {
+  const d = new Date(iso), t = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? `aujourd’hui à ${t}` : `${frDate(iso)} à ${t}`;
+};
+const ctxTag = m => m.code ? `<button type="button" class="tag place" data-code="${m.code}">📍 ${esc(byCode.get(m.code)?.n ?? m.code)}</button>`
+  : `<span class="tag">${esc(m.sujet || 'Général')}</span>`;
+let discF = 'tout', discReply = null, discSeen = null;
+const discKeep = (f, m) => f === 'tout' || (f === 'general' && !m.code && !m.sujet) || (f === 'communes' && !!m.code) || f === 's:' + m.sujet;
+function discTab() {
+  const el = $('discussion');
+  if (!Eq.enabled) { el.innerHTML = '<h2>Discussion</h2><p>La base commune n’est pas encore branchée.</p>'; return; }
+  if (!Eq.me) { el.innerHTML = '<h2>Discussion</h2><p>Connectez-vous pour lire et écrire à l’équipe.</p><div class="actions"><button class="primary" data-tab="equipe">Se connecter</button></div>'; return; }
+  const a = document.activeElement;
+  if (a && el.contains(a) && a.value) return; // quelqu'un écrit : on ne redessine pas
+  const seen = discSeen ?? lastSeen(), ids = new Set(Eq.msgs.map(m => m.id));
+  const tops = Eq.msgs.filter(m => !m.parent || !ids.has(m.parent));
+  const replies = id => Eq.msgs.filter(m => m.parent === id);
+  const last = m => replies(m.id).reduce((t, x) => x.cree > t ? x.cree : t, m.cree);
+  const sujets = [...new Set([...SUJETS, ...Eq.msgs.map(m => m.sujet).filter(Boolean)])];
+  const filters = [['tout', 'Tout'], ['general', 'Général'], ['communes', 'Communes'], ...sujets.map(s => ['s:' + s, s])]
+    .map(([k, l]) => [k, l, tops.filter(m => discKeep(k, m)).length]).filter(([k, , n]) => n || k === 'tout' || k === discF);
+  const threads = tops.filter(m => discKeep(discF, m)).sort((x, y) => last(y).localeCompare(last(x)));
+  const li = (m, reply) => `<li class="msg${m.cree > seen && m.user_id !== Eq.me.id ? ' new' : ''}" id="m${m.id}">${dot(m.user_id)}<div class="msg-b">
+      <div class="msg-h"><b>${esc(mem(m.user_id).nom)}</b>${reply ? '' : ctxTag(m)}<small class="meta">${when(m.cree)}</small></div>
+      <div class="msg-t">${rich(m.txt)}</div>
+      <div class="msg-a">${reply ? '' : `<button type="button" class="link" data-reply="${m.id}">Répondre</button>`}${m.user_id === Eq.me.id ? `<button type="button" class="link" data-uncomment="${m.id}">Supprimer</button>` : ''}</div>
+      ${reply ? '' : `${replies(m.id).length ? `<ul class="disc sub-disc">${replies(m.id).map(r => li(r, true)).join('')}</ul>` : ''}
+        ${discReply === m.id ? `<form class="eq-form" data-replyto="${m.id}"><input id="dRep" maxlength="2000" placeholder="Votre réponse…" aria-label="Réponse" autocomplete="off"><button class="primary">Répondre</button></form>` : ''}`}
+    </div></li>`;
+  const defSujet = discF.startsWith('s:') ? discF.slice(2) : '';
+  el.innerHTML = `<h2>Discussion</h2>
+    <p class="sub">Pour tout ce qui ne concerne pas qu’une commune : financement, statuts, visites… Les commentaires laissés dans les fiches arrivent aussi ici. Écrivez <b>#Nom-de-la-commune</b> (avec des tirets) pour faire un lien vers sa fiche.</p>
+    <form class="disc-new" data-disc>
+      <div class="disc-row"><label class="field">Sujet<select id="dSujet"><option value="">Général</option>${sujets.map(s => `<option ${s === defSujet ? 'selected' : ''}>${esc(s)}</option>`).join('')}<option value="+">Nouveau sujet…</option></select></label>
+        <input id="dSujetNew" maxlength="60" placeholder="Nom du nouveau sujet" aria-label="Nom du nouveau sujet" hidden></div>
+      <textarea id="dTxt" maxlength="2000" rows="3" placeholder="Écrire à l’équipe…" aria-label="Message"></textarea>
+      <div class="actions"><button class="primary">Envoyer</button></div>
+    </form>
+    <div class="chips disc-f" role="group" aria-label="Afficher">${filters.map(([k, l, n]) => `<button type="button" class="chip" data-discf="${esc(k)}" aria-pressed="${discF === k}">${esc(l)} <small>${n}</small></button>`).join('')}</div>
+    <ul class="disc">${threads.map(m => li(m, false)).join('') || '<li class="empty">Aucun message ici pour l’instant.</li>'}</ul>`;
 }
 
 // ---------- onglet Équipe : connexion et vue d'ensemble ----------
@@ -657,7 +887,7 @@ function equipeTab() {
   }).filter(r => r.favN || r.avg).sort((a, b) => b.favN - a.favN || b.avg - a.avg);
   const cell = (list, id) => { const a = list.find(x => x.user_id === id); return a ? `${a.fav ? '<span class="heart-key">♥</span> ' : ''}${stars(a.etoiles)}${a.statut ? `<br><span class="tag st st-${a.statut}">${STATUTS[a.statut]}</span>` : ''}` : '<span class="meta">—</span>'; };
   const recent = [...[...Eq.avis.values()].flat().filter(a => a.txt || a.fav || a.etoiles).map(a => ({ t: a.maj, u: a.user_id, code: a.code, txt: a.txt, a })),
-    ...[...Eq.comm.values()].flat().map(x => ({ t: x.cree, u: x.user_id, code: x.code, txt: x.txt, c: true }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 15);
+    ...Eq.msgs.map(x => ({ t: x.cree, u: x.user_id, code: x.code, sujet: x.sujet, txt: x.txt, c: true }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 15);
   el.innerHTML = `<h2>L’équipe</h2><p>Connecté en tant que <b>${esc(Eq.me.nom)}</b> ${dot(Eq.me.id)} <button type="button" data-logout>Se déconnecter</button></p>
     <div class="actions"><button data-chip-go="accord" class="primary">♥ Communes aimées par tous</button><button data-chip-go="eq">♥ Favoris de l’équipe sur la carte</button></div>
     <h3>Favoris et notes de chacun</h3>
@@ -665,7 +895,8 @@ function equipeTab() {
       ${rowsEq.map(r => { const c = byCode.get(r.code); return `<tr class="${accord(r.code) ? 'best' : ''}"><th scope="row"><button class="link" data-code="${c.code}">${esc(c.n)}</button><br><span class="meta">${DEPS[c.d]}${accord(r.code) ? ' · tout le monde aime' : ''}</span></th>${members.map(m => `<td>${cell(r.list, m.id)}</td>`).join('')}</tr>`; }).join('')}
       </tbody></table></div>` : '<p>Personne n’a encore mis de favori. Touchez ♥ sur une commune.</p>'}
     <h3>Activité récente</h3>
-    <ul class="eq-comm">${recent.map(r => `<li>${dot(r.u)}<span><b>${esc(mem(r.u).nom)}</b> · <button class="link" data-code="${r.code}">${esc(byCode.get(r.code)?.n ?? r.code)}</button> <small class="meta">${frDate(r.t)}</small><br>${r.c ? '💬 ' : ''}${r.a ? `${r.a.fav ? '♥ ' : ''}${stars(r.a.etoiles)} ` : ''}${esc(r.txt)}</span></li>`).join('') || '<li>Rien pour l’instant.</li>'}</ul>`;
+    <ul class="eq-comm">${recent.map(r => `<li>${dot(r.u)}<span><b>${esc(mem(r.u).nom)}</b> · ${r.code ? `<button class="link" data-code="${r.code}">${esc(byCode.get(r.code)?.n ?? r.code)}</button>` : `<span class="tag">${esc(r.sujet || 'Général')}</span>`} <small class="meta">${frDate(r.t)}</small><br>${r.c ? '💬 ' : ''}${r.a ? `${r.a.fav ? '♥ ' : ''}${stars(r.a.etoiles)} ` : ''}${r.c ? rich(r.txt) : esc(r.txt)}</span></li>`).join('') || '<li>Rien pour l’instant.</li>'}</ul>
+    <div class="actions"><button class="primary" data-tab="discussion">💬 Toute la discussion</button><button data-zopen>◎ Nos zones sur la carte</button></div>`;
 }
 function acct() {
   const b = $('acct');
@@ -673,9 +904,19 @@ function acct() {
   b.textContent = Eq.me ? Eq.me.nom : 'Se connecter';
   b.style.setProperty('--c', Eq.me?.couleur || '#fff');
   b.classList.toggle('on', !!Eq.me);
-  document.querySelectorAll('[data-chip="eq"],[data-chip="accord"]').forEach(x => { x.hidden = !Eq.me; });
+  document.querySelectorAll('[data-chip="eq"],[data-chip="accord"],[data-chip="msg"],[data-chip="zones"]').forEach(x => { x.hidden = !Eq.me; });
+  msgBadge();
 }
-Eq.onChange = () => { acct(); if (!Eq.me) { chips.eq = chips.accord = false; } if (typeof rows !== 'undefined') { refresh(); drawEqBox(); if ($('equipe').classList.contains('on')) equipeTab(); } };
+Eq.onChange = () => {
+  acct();
+  if (!Eq.me) { chips.eq = chips.accord = chips.msg = chips.zones = false; }
+  if (typeof rows === 'undefined') return;
+  applyMine();
+  if ($('comparer').classList.contains('on')) compare();
+  refresh(); drawEqBox(); drawEqZones(); zPanel();
+  if ($('equipe').classList.contains('on')) equipeTab();
+  if ($('discussion').classList.contains('on')) { discTab(); markSeen(); }
+};
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Eq.me) Eq.refresh().catch(() => {}); });
 setInterval(() => { if (!document.hidden && Eq.me) Eq.refresh().catch(() => {}); }, 60000);
 
@@ -686,7 +927,8 @@ const stepper = i => `<button class="icon-btn" data-step="-1" aria-label="Commun
 
 function select(c, { move = false } = {}) {
   selected = c.code;
-  const p = score(c, pros()), a = auto(c), pick = picks.get(c.code), n = noteOf(c.code);
+  const p = score(c, pros()), a = auto(c), pick = picks.get(c.code), n = noteOf(c.code), adj = zoneAdj(c), s = sc(c);
+  const nMsg = Eq.me ? (Eq.comm.get(c.code) || []).length : 0;
   const i = rows.findIndex(r => r.c.code === c.code);
   const hl = x => x ? `${x[1]} min — ${esc(hopName(x[0]))}` : '—';
   const route = (x, label) => x ? `<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${c.p}&destination=${DATA.hopitaux[x[0]].p}" title="Itinéraire Google Maps, avec le trafic">Trajet ${label}</a>` : '';
@@ -694,36 +936,39 @@ function select(c, { move = false } = {}) {
   const near = nearby(c);
   $('panel').innerHTML = `<div class="phead">
       <div><h2>${pick ? '★ ' : ''}${esc(c.n)}</h2><p class="sub">${esc(c.cp)} · ${DEPS[c.d]} · ${nf(c.pop)} habitants<br>${esc(c.epci)}</p>
-        <div class="stepper">${stepper(i)}</div></div>
+        <div class="stepper">${stepper(i)}</div>
+        ${Eq.enabled ? `<button type="button" class="disc-btn" data-jump="eqComm">💬 ${nMsg ? `${nMsg} message${nMsg > 1 ? 's' : ''}` : 'Discuter'}</button>` : ''}</div>
       ${heart(c.code)}<button class="icon-btn" data-close aria-label="Fermer la fiche" title="Fermer (Échap)">✕</button>
     </div>
     <div class="pbody">
-      <div class="scorebox">
-        <div class="ring" style="--v:${p.s};--ringc:${RAMP[scBucket(p.s)]}" role="img" aria-label="Score ${p.s} sur 100"><span><b>${p.s}<small>/100</small></b></span></div>
+      <nav class="toc" aria-label="Aller à">${[['s-top', 'Résumé'], ['s-avis', 'Mon avis'], ...(Eq.enabled ? [['eqBox', 'Équipe']] : []), ['s-pc', 'Pour et contre'], ['s-trajet', 'Trajets'], ['s-sante', 'Soignants'], ['s-vie', 'Vivre'], ['s-immo', 'Immobilier'], ['simu', 'Aides']]
+        .map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join('')}</nav>
+      <div class="scorebox" id="s-top">
+        <div class="ring" style="--v:${s};--ringc:${RAMP[scBucket(s)]}" role="img" aria-label="Score ${s} sur 100"><span><b>${s}<small>/100</small></b></span></div>
         <div class="bars">${bar('Besoin', p.besoin)}${bar('Hôpital', p.hop)}${bar('Bassin', p.bassin)}${bar('Place libre', p.libre)}</div>
       </div>
+      ${adj ? `<p class="sub">${adj > 0 ? `+${adj} points : dans une zone que l’équipe adore` : '−15 points : dans une zone « surtout pas »'} (réglage dans « Nos zones »).</p>` : ''}
       <div class="tiles">
         <div class="tile t-ch">CH le plus proche<b>${min(c.ch)}</b>${c.ch ? esc(hopName(c.ch[0])) : ''}</div>
         <div class="tile t-chu">CHU le plus proche<b>${min(c.chu)}</b>${c.chu ? esc(hopName(c.chu[0])) : ''}</div>
         <div class="tile t-zip">Zonage médecins<b>${c.mg ?? '—'}</b>${c.mg === 'ZIP' ? 'prioritaire' : c.mg === 'ZAC' ? 'complémentaire' : 'hors zonage'}</div>
         <div class="tile ${c.frr ? 't-frr' : ''}">Exonération d'impôt<b>${c.frr ? (c.frr === 'plus' ? 'FRR+' : 'FRR') : 'Non'}</b>${c.frr ? esc(FRR[c.frr]) : 'pas classée FRR'}</div>
       </div>
-      <section id="eqBox" class="eq" aria-label="L’équipe">${eqBox(c)}</section>
-      <section class="suivi" aria-label="Notre suivi">
-        <h3>Où on en est <small id="noteAt">${n.at ? `modifié le ${frDate(n.at)}` : 'gardé dans ce navigateur'}</small></h3>
+      <section class="suivi" id="s-avis" aria-label="Mon avis">
+        <h3>Mon avis ${heart(c.code)}<span class="rate" id="myRate" role="group" aria-label="Ma note sur 5">${rateBtns(c.code)}</span></h3>
+        <p class="sub" id="noteAt">${noteAtTxt(c.code)}</p>
         <div class="seg" role="group" aria-label="Statut">${Object.entries(STATUTS).map(([k, v]) =>
           `<button type="button" class="st-${k}" data-st="${k}" aria-pressed="${n.st === k}">${v}</button>`).join('')}</div>
         <textarea id="noteTxt" data-code="${c.code}" placeholder="Notes : contact à la mairie, locaux vus, loyer, impressions de visite…" aria-label="Notes sur ${esc(c.n)}">${esc(n.txt)}</textarea>
       </section>
-      ${pick ? `<div class="note"><b>Mon avis : ${esc(pick.titre)}</b>${list('pros', pick.pros)}${list('cons', pick.cons)}<b>À demander :</b> ${esc(pick.ask)}</div>` : ''}
-      <h3>Avantages</h3>${list('pros', a.pro)}
+      ${Eq.enabled ? `<section id="eqBox" class="eq" aria-label="L’équipe">${eqBox(c)}</section>` : ''}
+      ${pick ? `<div class="note"><b>Piste suggérée : ${esc(pick.titre)}</b>${list('pros', pick.pros)}${list('cons', pick.cons)}<b>À demander :</b> ${esc(pick.ask)}</div>` : ''}
+      <h3 id="s-pc">Avantages</h3>${list('pros', a.pro)}
       <h3>Inconvénients</h3>${list('cons', a.con)}
-      ${equipe(c)}
-      ${soignants(c)}
-      ${sport(c)}
-      ${vie(c)}
-      ${immo(c)}
-      ${annonces(c)}
+      <div id="s-trajet">${equipe(c)}</div>
+      <div id="s-sante">${soignants(c)}${sport(c)}</div>
+      <div id="s-vie">${vie(c)}</div>
+      <div id="s-immo">${immo(c)}${annonces(c)}</div>
       ${aides(c)}
       ${near.length ? `<h3>Autres communes candidates autour</h3><ul class="near">${near.map(({ o, d }) => {
         const s = sc(o);
@@ -811,15 +1056,19 @@ function refresh() {
 function tab(name) {
   if (Eq.me && Eq.mustChange()) name = 'equipe'; // PIN provisoire : rien d'autre avant d'en choisir un
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.id === name));
-  document.querySelectorAll('#tabs button').forEach(b => {
+  document.querySelectorAll('#tabs button,#moreMenu button').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === name);
     b.toggleAttribute('aria-current', b.dataset.tab === name);
   });
+  document.querySelector('[data-navmore]').classList.toggle('on', ['metiers', 'methode'].includes(name));
+  $('moreMenu').hidden = true;
+  if (name !== 'discussion') discSeen = null;
   if (name === 'carte') map.invalidateSize();
   else $(name).scrollTop = 0;
   if (name === 'comparer') compare();
   if (name === 'reco') pages();
   if (name === 'equipe') equipeTab();
+  if (name === 'discussion') { discSeen = lastSeen(); discReply = null; discTab(); markSeen(); }
 }
 
 function setStatus(code, st) {
@@ -827,7 +1076,7 @@ function setStatus(code, st) {
   setNote(code, { st: same ? '' : st });
   document.querySelectorAll('#panel [data-st]').forEach(b => b.setAttribute('aria-pressed', !same && b.dataset.st === st));
   const at = noteOf(code).at;
-  if ($('noteAt')) $('noteAt').textContent = at ? `modifié le ${frDate(at)}` : 'gardé dans ce navigateur';
+  if ($('noteAt')) $('noteAt').textContent = noteAtTxt(code);
   toast(same ? 'Statut retiré' : `${byCode.get(code).n} : ${STATUTS[st].toLowerCase()}`);
   refresh();
 }
@@ -853,8 +1102,8 @@ function compare() {
       <button data-export title="Favoris, statuts et notes dans un fichier, pour les garder ou les passer à un autre navigateur">Sauvegarder favoris et notes</button>
       <button data-import>Restaurer une sauvegarde</button></div>`;
   if (!set.length) {
-    $('comparer').innerHTML = `<h2>Comparer vos favoris</h2><p>Aucune commune en favori. Touchez ♥ sur la carte, dans la liste ou dans « Mes pistes », puis revenez ici pour les comparer côte à côte.</p>
-      <div class="actions"><button class="primary" data-tab="reco">Voir mes pistes</button><button data-tab="carte">Retour à la carte</button></div>
+    $('comparer').innerHTML = `<h2>Comparer vos favoris</h2><p>Aucune commune en favori. Touchez ♥ sur la carte, dans la liste ou dans « Pistes suggérées », puis revenez ici pour les comparer côte à côte.</p>
+      <div class="actions"><button class="primary" data-tab="reco">Voir les pistes suggérées</button><button data-tab="carte">Retour à la carte</button></div>
       <h2>Vous avez une sauvegarde ?</h2>${tools}`;
     return;
   }
@@ -905,7 +1154,7 @@ function compare() {
         ${row('Appartement', c => m2(prix(c, 'a')), c => prix(c, 'a')?.p, 'min')}
         ${row('Local professionnel', c => m2(prix(c, 'l')), c => prix(c, 'l')?.p, 'min')}
         ${row('Terrain à bâtir', c => prix(c, 't') ? `${m2(prix(c, 't'))}<br><span class="meta">≈ ${eur(prix(c, 't').v)} pour ${nf(prix(c, 't').s)} m²</span>` : '—', c => prix(c, 't')?.p, 'min')}
-        ${row('Mon avis', c => picks.has(c.code) ? esc(picks.get(c.code).titre) : '<span class="meta">Pas analysée à la main</span>')}
+        ${row('Piste suggérée', c => picks.has(c.code) ? esc(picks.get(c.code).titre) : '<span class="meta">Pas analysée à la main</span>')}
         ${row('Vos notes', c => noteOf(c.code).txt ? `<div class="notes-cell">${esc(noteOf(c.code).txt)}</div>` : '<span class="meta">—</span>')}
       </tbody></table></div>
     <h2 class="no-print">Garder vos notes en lieu sûr</h2>
@@ -986,7 +1235,7 @@ function pages() {
       ${list.map(({ c, s }) => `<tr><td><button class="link" data-code="${c.code}">${esc(c.n)}</button></td><td>${s}</td><td>${DEPS[c.d]}</td><td>${min(c.ch)}</td><td>${min(c.chu)}</td><td>${heart(c.code)}</td></tr>`).join('')}
     </tbody></table></div>`;
   const followed = Object.values(notes).filter(n => n.st && n.st !== 'ecarte').length;
-  $('reco').innerHTML = `<div class="hero"><div class="hero-t"><h1>Mes pistes pour notre maison de santé</h1><p>Communes étudiées une à une, avec ce qu’il faut demander à la mairie avant d’aller plus loin.</p></div>
+  $('reco').innerHTML = `<div class="hero"><div class="hero-t"><h1>Pistes suggérées pour notre maison de santé</h1><p>Communes étudiées une à une, avec ce qu’il faut demander à la mairie avant d’aller plus loin.</p></div>
       <div class="stats"><div><b>${PICKS.length}</b>communes analysées</div><div><b>${nf(DATA.communes.length)}</b>sur la carte</div><div><b>${favs.size}</b>favori${favs.size > 1 ? 's' : ''}</div><div><b>${followed}</b>en cours de suivi</div></div></div>
     <h2>Les pistes à appeler en premier</h2>
     <p>Zone prioritaire pour les médecins, pas de maison de santé recensée dans la commune, et mes recherches web n’y ont repéré ni maison ni pôle de santé. Une recherche web ne remplace pas un appel à la mairie. L'ordre ci-dessous tient compte de ces vérifications, pas seulement du score.</p>
@@ -1058,7 +1307,7 @@ function pages() {
     <h2>Le score</h2>
     <p>45 % besoin de soignants (zonages et accès aux généralistes ; les médecins comptent double), 20 % proximité hospitalière, 15 % population à moins de 8 km à vol d'oiseau, 20 % « place libre », c'est-à-dire la distance à la maison de santé la plus proche. Par défaut, le besoin compte les médecins et les kinés ; les infirmiers s'ajoutent en cochant la case dans « Plus de filtres ». Un zonage kiné ou infirmier inconnu compte pour une note moyenne. Il est réduit de 10 % sans pharmacie. Le classement FRR n'entre pas dans le score : il a son propre filtre. C'est un outil de tri, pas un verdict.</p>
     <h2>Vos favoris et vos notes</h2>
-    <p>Favoris, statuts (« À appeler », « Visitée »…) et notes sont enregistrés uniquement dans votre navigateur : rien n’est envoyé en ligne. Pour partager vos favoris, utilisez le lien proposé dans « Comparer » ; pour tout garder ou le passer à un associé, utilisez « Sauvegarder favoris et notes » sur la même page.</p>
+    <p>Sans connexion, favoris, étoiles, statuts (« À appeler », « Visitée »…) et notes restent dans votre navigateur. Une fois connecté à l’équipe, ils sont partagés avec les autres membres, comme les messages et les zones. Pour partager vos favoris, utilisez le lien proposé dans « Comparer » ; pour tout garder ou le passer à un associé, utilisez « Sauvegarder favoris et notes » sur la même page.</p>
     <h2>Raccourcis clavier</h2>
     <ul><li><kbd>/</kbd> chercher une commune</li><li><kbd>↑</kbd> <kbd>↓</kbd> commune précédente ou suivante de la liste</li><li><kbd>F</kbd> ajouter ou retirer la commune ouverte des favoris</li><li><kbd>Échap</kbd> fermer la fiche</li></ul>
     <h2>Ce que la carte ne dit pas</h2>
@@ -1114,8 +1363,7 @@ $('panel').addEventListener('input', e => {
   const code = e.target.dataset.code, txt = e.target.value.trim();
   noteTimer = setTimeout(() => {
     setNote(code, { txt });
-    const at = noteOf(code).at;
-    $('noteAt').textContent = at ? `enregistré le ${frDate(at)}` : 'gardé dans ce navigateur';
+    if ($('noteAt')) $('noteAt').textContent = noteAtTxt(code);
   }, 350);
 });
 $('panel').addEventListener('input', e => {
@@ -1142,11 +1390,51 @@ $('list').addEventListener('mouseover', e => {
 });
 $('list').addEventListener('mouseleave', () => selected ? ring.setLatLng(byCode.get(selected).p).addTo(map) : ring.remove());
 
+// aller à une rubrique de la fiche
+function jump(id) {
+  const el = $(id), body = $('panel').querySelector('.pbody');
+  if (!el || !body) return;
+  if (el.tagName === 'DETAILS') el.open = true;
+  const top = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - (body.querySelector('.toc')?.offsetHeight ?? 0) - 6;
+  body.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  if (id === 'eqComm' && $('eqText')) setTimeout(() => $('eqText').focus({ preventScroll: true }), 350);
+}
+
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
+  if (!b?.closest('#moreMenu,[data-navmore]')) $('moreMenu').hidden = true;
   if (!b) return;
   if (b.dataset.fav) toggleFav(b.dataset.fav);
-  else if (b.dataset.star != null && selected) { const v = +b.dataset.star; setNote(selected, { e: v === noteOf(selected).e ? 0 : v }); drawEqBox(); }
+  else if (b.dataset.star != null && selected) { const v = +b.dataset.star; setNote(selected, { e: v === noteOf(selected).e ? 0 : v }); $('myRate').innerHTML = rateBtns(selected); $('noteAt').textContent = noteAtTxt(selected); drawEqBox(); }
+  else if ('navmore' in b.dataset) { $('moreMenu').hidden = !$('moreMenu').hidden; b.setAttribute('aria-expanded', !$('moreMenu').hidden); }
+  else if (b.dataset.jump) jump(b.dataset.jump);
+  else if (b.dataset.discf) { discF = b.dataset.discf; discReply = null; discTab(); }
+  else if (b.dataset.reply) { discReply = discReply === +b.dataset.reply ? null : +b.dataset.reply; discTab(); $('dRep')?.focus(); }
+  else if ('zclose' in b.dataset) zOpen(false);
+  else if ('zopen' in b.dataset) { tab('carte'); setView('map'); zOpen(true); }
+  else if (b.dataset.zlvl) { zDraft.lvl = b.dataset.zlvl; zPanel(); drawDraft(); }
+  else if (b.dataset.zpick) { const v = zSug[+b.dataset.zpick]; zDraft.centre = { lat: v[1], lon: v[2], nom: v[0] }; zPanel(); drawDraft(); map.setView([v[1], v[2]], Math.max(map.getZoom(), 9)); }
+  else if ('zsave' in b.dataset && zDraft.centre) {
+    const { lat, lon, nom } = zDraft.centre;
+    zSave({ nom: $('zNom').value.trim() || `${zDraft.rayon} km autour de ${nom}`, niveau: zDraft.lvl, lat, lon, rayon: zDraft.rayon });
+  }
+  else if (b.dataset.ztrace) {
+    const a = b.dataset.ztrace;
+    if (a === 'start') { zTrace = []; zDraft.nom = $('zNom')?.value.trim() || ''; $('zpanel').hidden = true; toast('Touchez la carte pour poser les coins'); }
+    else if (a === 'undo') zTrace.pop();
+    else if (a === 'done' && zTrace.length > 2) { const pts = zTrace; zTrace = null; $('zpanel').hidden = false; zSave({ nom: zDraft.nom || 'Zone tracée', niveau: zDraft.lvl, pts }); }
+    else if (a === 'cancel') { zTrace = null; $('zpanel').hidden = false; zPanel(); }
+    zBar(); drawDraft();
+  }
+  else if (b.dataset.zfit) {
+    const z = Eq.zones.find(x => x.id === +b.dataset.zfit);
+    if (!z) return;
+    const k = z.rayon / 111.2, bounds = z.pts ? L.latLngBounds(z.pts) : L.latLngBounds([z.lat - k, z.lon - k / Math.cos(z.lat * Math.PI / 180)], [z.lat + k, z.lon + k / Math.cos(z.lat * Math.PI / 180)]);
+    if (!zShow) { zShow = true; store('msp-zshow', '1'); drawEqZones(); zPanel(); }
+    if (mobile()) zOpen(false);
+    map.fitBounds(bounds, { padding: [30, 30] });
+  }
+  else if (b.dataset.zdel) { if (confirm('Supprimer cette zone ?')) Eq.delZone(+b.dataset.zdel).then(() => toast('Zone supprimée'), () => toast('Suppression impossible')); }
   else if ('unquick' in b.dataset) { QUICK.forEach(k => { chips[k] = false; }); render(); }
   else if (b.dataset.profil) {
     $('lgNom').value = b.dataset.profil; $('lgWho').textContent = b.dataset.profil; $('lgErr').textContent = '';
@@ -1154,8 +1442,11 @@ document.addEventListener('click', e => {
     $('loginForm').hidden = false; $('lgPin').value = ''; $('lgPin').focus();
   }
   else if ('logout' in b.dataset) { Eq.logout(); toast('Déconnecté'); }
-  else if (b.dataset.uncomment) Eq.uncomment(b.dataset.uncomment).catch(() => toast('Suppression impossible'));
-  else if (b.dataset.chipGo) { Object.keys(chips).forEach(k => { chips[k] = false; }); chips[b.dataset.chipGo] = true; $('q').value = ''; tab('carte'); render(); if (!rows.length && mobile()) setView('list'); }
+  else if (b.dataset.uncomment) {
+    const n = Eq.msgs.filter(m => m.parent === +b.dataset.uncomment).length;
+    if (confirm(n ? `Supprimer ce message et ses ${n} réponse${n > 1 ? 's' : ''} ?` : 'Supprimer ce message ?')) Eq.uncomment(b.dataset.uncomment).catch(() => toast('Suppression impossible'));
+  }
+  else if (b.dataset.chipGo) { Object.keys(chips).forEach(k => { chips[k] = false; }); chips[b.dataset.chipGo] = true; $('q').value = ''; zOpen(false); tab('carte'); render(); fitResults(); if (!rows.length && mobile()) setView('list'); }
   else if (b.dataset.tab) tab(b.dataset.tab);
   else if (b.dataset.code) goTo(b.dataset.code);
   else if (b.dataset.chip) { chips[b.dataset.chip] = !chips[b.dataset.chip]; $('q').value = ''; render(); if (!rows.length && mobile()) setView('list'); }
@@ -1186,22 +1477,35 @@ document.addEventListener('submit', async e => {
   if (e.target.id === 'loginForm') {
     try {
       $('lgErr').textContent = 'Connexion…';
+      syncing = true;
       await Eq.login($('lgNom').value.trim(), $('lgPin').value.trim());
       if (Eq.mustChange()) return; // l'onglet Équipe demande maintenant de choisir un PIN
-      await syncMine(); await Eq.refresh();
+      await syncMine(); syncing = false; await Eq.refresh();
       toast(`Bienvenue ${Eq.me.nom}`);
       tab('carte');
-    } catch (err) { if ($('lgErr')) $('lgErr').textContent = err.message; }
+    } catch (err) { syncing = false; if ($('lgErr')) $('lgErr').textContent = err.message; }
   } else if (e.target.id === 'pinForm') {
     const a = $('npin1').value.trim(), b = $('npin2').value.trim();
     if (a !== b) { $('npErr').textContent = 'Les deux PIN sont différents'; return; }
     if (a === Eq.PIN0) { $('npErr').textContent = 'Choisissez un autre PIN que 0000'; return; }
-    try { await Eq.setPin(a); await syncMine(); await Eq.refresh(); toast('PIN enregistré'); tab('carte'); }
-    catch (err) { $('npErr').textContent = err.message; }
+    try { syncing = true; await Eq.setPin(a); await syncMine(); syncing = false; await Eq.refresh(); toast('PIN enregistré'); tab('carte'); }
+    catch (err) { syncing = false; $('npErr').textContent = err.message; }
+  } else if ('disc' in e.target.dataset) {
+    const txt = $('dTxt').value.trim(), v = $('dSujet').value, sujet = v === '+' ? $('dSujetNew').value.trim() : v;
+    if (!txt) return;
+    if (v === '+' && !sujet) { $('dSujetNew').focus(); return; }
+    $('dTxt').value = ''; $('dTxt').blur();
+    if (sujet) discF = 's:' + sujet;
+    Eq.comment(null, txt, { sujet }).then(() => toast('Message envoyé'), () => { toast('Message non envoyé'); $('dTxt').value = txt; });
+  } else if (e.target.dataset.replyto) {
+    const m = Eq.msgs.find(x => x.id === +e.target.dataset.replyto), txt = $('dRep').value.trim();
+    if (!txt || !m) return;
+    $('dRep').value = ''; $('dRep').blur(); discReply = null;
+    Eq.comment(m.code, txt, { sujet: m.sujet, parent: m.id }).catch(() => toast('Réponse non envoyée'));
   } else if (e.target.dataset.comment) {
     const txt = $('eqText').value.trim();
     if (!txt) return;
-    $('eqText').value = '';
+    $('eqText').value = ''; $('eqText').blur();
     Eq.comment(e.target.dataset.comment, txt).catch(() => { toast('Commentaire non envoyé'); $('eqText').value = txt; });
   }
 });
@@ -1211,6 +1515,9 @@ document.addEventListener('keydown', e => {
   const typing = el.matches('input, textarea, select');
   if (e.key === 'Escape') {
     if (typing) el.blur();
+    else if (zTrace) { zTrace = null; $('zpanel').hidden = false; zPanel(); zBar(); drawDraft(); }
+    else if (!$('zpanel').hidden) zOpen(false);
+    else if (!$('moreMenu').hidden) $('moreMenu').hidden = true;
     else if (!$('panel').hidden) closePanel();
     return;
   }
@@ -1221,10 +1528,63 @@ document.addEventListener('keydown', e => {
 });
 $('q').addEventListener('keydown', e => { if (e.key === 'ArrowDown' && rows.length) { e.preventDefault(); $('q').blur(); step(selected ? 1 : 0); } });
 
+// ---------- réglages de « Nos zones » et de la discussion ----------
+const zSearch = q => {
+  const k = norm(q.trim());
+  if (k.length < 2) return [];
+  const seen = new Set(), out = [];
+  for (const [nom, lat, lon] of window.EXTRA?.villes || []) if (norm(nom).startsWith(k) && !seen.has(nom)) { seen.add(nom); out.push([nom, lat, lon]); }
+  for (const c of DATA.communes) if (norm(c.n).startsWith(k) && !seen.has(c.n)) { seen.add(c.n); out.push([c.n, c.p[0], c.p[1], DEPS[c.d]]); }
+  return out.slice(0, 6);
+};
+$('zpanel').addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'zQ') {
+    zSug = zSearch(t.value);
+    $('zSug').innerHTML = zSug.map((v, i) => `<li><button type="button" data-zpick="${i}">${esc(v[0])} <small>${esc(v[3] ?? 'grande ville')}</small></button></li>`).join('') || '<li class="sub">Aucune commune trouvée ici : touchez la carte.</li>';
+    $('zSug').hidden = t.value.trim().length < 2;
+  } else if (t.id === 'zR') { zDraft.rayon = +t.value; $('zROut').textContent = `${t.value} km`; drawDraft(); }
+});
+$('zpanel').addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'zShow') { zShow = t.checked; store('msp-zshow', zShow ? '1' : '0'); drawEqZones(); }
+  else if (t.id === 'zNeed') { zNeed = t.value; store('msp-zneed', zNeed); render(); }
+  else if (t.id === 'zScore') { zScore = t.checked; store('msp-zscore', zScore ? '1' : '0'); render(); if (selected) select(byCode.get(selected)); }
+});
+$('discussion').addEventListener('change', e => { if (e.target.id === 'dSujet') { $('dSujetNew').hidden = e.target.value !== '+'; if (e.target.value === '+') $('dSujetNew').focus(); } });
+$('mSearch').addEventListener('click', () => { setView('list'); $('q').focus(); });
+
+// ---------- téléphone : tirer vers le bas pour actualiser (liste et onglets, jamais sur la carte ni dans la fiche) ----------
+(() => {
+  const ind = document.createElement('div');
+  ind.id = 'ptr'; ind.setAttribute('aria-hidden', 'true'); ind.textContent = '↻';
+  document.body.append(ind);
+  let y0 = null, d = 0, box = null;
+  const reset = () => { ind.style.transform = ''; ind.style.opacity = ''; ind.classList.remove('go'); };
+  document.addEventListener('touchstart', e => {
+    box = e.target.closest('aside, .tab.doc');
+    y0 = mobile() && box && e.touches.length === 1 && box.scrollTop <= 0 && !e.target.closest('input, textarea, select, #map, #panel') ? e.touches[0].clientY : null;
+    d = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    d = e.touches[0].clientY - y0;
+    if (box.scrollTop > 0 || d <= 0) { d = 0; reset(); return; }
+    const k = Math.min(d, 130);
+    ind.style.transform = `translate(-50%, ${k * .55}px) rotate(${k * 2.5}deg)`;
+    ind.style.opacity = Math.min(1, k / 60);
+    ind.classList.toggle('go', d > 90);
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (y0 != null && d > 90) { ind.classList.add('load'); location.reload(); } else reset();
+    y0 = null;
+  });
+})();
+
 // impression : tout déplier dans la fiche
 window.addEventListener('beforeprint', () => document.querySelectorAll('#panel details').forEach(d => { d.open = true; }));
 
-if (mobile()) $('legend').open = false;
+if (mobile() || innerHeight < 820) $('legend').open = false; // légende repliée quand la place manque
 acct();
 $('acct').addEventListener('click', () => tab('equipe'));
 drawHomes();

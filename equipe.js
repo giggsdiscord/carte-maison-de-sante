@@ -4,7 +4,7 @@ window.EQ_CONFIG = { url: 'https://procmsvidtezxfnbmwii.supabase.co', key: 'sb_p
 
 window.Eq = (() => {
   const cfg = window.EQ_CONFIG;
-  const Eq = { enabled: !!(cfg.url && cfg.key), me: null, membres: new Map(), avis: new Map(), comm: new Map(), onChange: () => {} };
+  const Eq = { enabled: !!(cfg.url && cfg.key), me: null, membres: new Map(), avis: new Map(), comm: new Map(), msgs: [], zones: [], onChange: () => {} };
   if (!Eq.enabled) return Eq;
 
   const KEY = 'msp-session';
@@ -56,19 +56,21 @@ window.Eq = (() => {
     keep({ ...session, must: false });
     Eq.onChange();
   };
-  Eq.logout = () => { keep(null); Eq.me = null; Eq.avis.clear(); Eq.comm.clear(); Eq.onChange(); };
+  Eq.logout = () => { keep(null); Eq.me = null; Eq.avis.clear(); Eq.comm.clear(); Eq.msgs = []; Eq.zones = []; Eq.onChange(); };
 
   // charge tout (les données de l'équipe sont petites : quelques centaines de lignes au plus)
   Eq.refresh = async () => {
     if (!session) return false;
-    const [m, a, c] = await Promise.all([
-      api('membres?select=*'), api('avis?select=*&order=maj.desc'), api('commentaires?select=*&order=cree.asc')]);
+    const [m, a, c, z] = await Promise.all([
+      api('membres?select=*'), api('avis?select=*&order=maj.desc'), api('commentaires?select=*&order=cree.asc'), api('zones?select=*&order=cree.asc').catch(() => [])]);
     Eq.membres = new Map(m.map(x => [x.id, x]));
     Eq.me = Eq.membres.get(session.id) || { id: session.id, nom: '?', couleur: '#0d4f5c' };
     Eq.avis = new Map();
     for (const x of a) (Eq.avis.get(x.code) || Eq.avis.set(x.code, []).get(x.code)).push(x);
+    Eq.msgs = c; // tous les messages : fil général (code vide) et communes
     Eq.comm = new Map();
-    for (const x of c) (Eq.comm.get(x.code) || Eq.comm.set(x.code, []).get(x.code)).push(x);
+    for (const x of c) if (x.code) (Eq.comm.get(x.code) || Eq.comm.set(x.code, []).get(x.code)).push(x);
+    Eq.zones = z || [];
     Eq.onChange();
     return true;
   };
@@ -84,10 +86,14 @@ window.Eq = (() => {
     if (!vide) list.unshift({ user_id: Eq.me.id, code, fav: !!fav, etoiles: etoiles || null, statut: statut || null, txt: txt || '', maj: new Date().toISOString() });
     list.length ? Eq.avis.set(code, list) : Eq.avis.delete(code);
   };
-  Eq.comment = async (code, txt) => {
-    await api('commentaires', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: Eq.me.id, code, txt }) });
+  // message : sur une commune (code) ou dans le fil général (code vide), avec un sujet ou en réponse à un autre
+  Eq.comment = async (code, txt, { sujet = null, parent = null } = {}) => {
+    await api('commentaires', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: Eq.me.id, code: code || null, txt, sujet: sujet || null, parent: parent || null }) });
     await Eq.refresh();
   };
+  // zones souhaitées : cercle { lat, lon, rayon } ou forme { pts: [[lat, lon], …] }
+  Eq.addZone = async z => { await api('zones', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: Eq.me.id, ...z }) }); await Eq.refresh(); };
+  Eq.delZone = async id => { await api(`zones?id=eq.${id}`, { method: 'DELETE' }); await Eq.refresh(); };
   Eq.uncomment = async id => { await api(`commentaires?id=eq.${id}`, { method: 'DELETE' }); await Eq.refresh(); };
 
   if (session) Eq.refresh().catch(() => {});
