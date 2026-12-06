@@ -41,9 +41,20 @@ window.Eq = (() => {
     if (!r.ok) throw new Error('Liste indisponible');
     return r.json();
   };
+  // PIN provisoire 0000 : à la première connexion, on oblige à en choisir un autre
+  Eq.PIN0 = '0000';
+  Eq.mustChange = () => !!session?.must;
   Eq.login = async (prenom, pin) => {
     await tokenCall('password', { email: `${slug(prenom)}@${cfg.domaine}`, password: String(pin) });
+    if (String(pin) === Eq.PIN0) keep({ ...session, must: true });
     await Eq.refresh();
+  };
+  Eq.setPin = async pin => {
+    if (!/^\d{6,}$/.test(pin)) throw new Error('Le PIN doit avoir au moins 6 chiffres');
+    const r = await fetch(`${cfg.url}/auth/v1/user`, { method: 'PUT', headers: { apikey: cfg.key, Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pin }) });
+    if (!r.ok) throw new Error('Changement impossible, choisissez un autre PIN');
+    keep({ ...session, must: false });
+    Eq.onChange();
   };
   Eq.logout = () => { keep(null); Eq.me = null; Eq.avis.clear(); Eq.comm.clear(); Eq.onChange(); };
 

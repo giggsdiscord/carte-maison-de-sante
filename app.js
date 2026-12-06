@@ -635,6 +635,13 @@ function equipeTab() {
     }).catch(() => { el.innerHTML = '<h2>Se connecter à l’équipe</h2><p>Connexion à la base impossible pour l’instant. Réessayez plus tard.</p>'; });
     return;
   }
+  if (Eq.mustChange()) {
+    el.innerHTML = `<h2>Choisissez votre code PIN</h2><p>Bienvenue ${esc(Eq.me.nom)} ! Le PIN provisoire doit être remplacé par le vôtre : 6 chiffres ou plus, à retenir.</p>
+      <form class="login" id="pinForm"><label class="field">Nouveau PIN<input id="npin1" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" required></label>
+        <label class="field">Répétez le PIN<input id="npin2" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" required></label>
+        <button class="primary">Enregistrer</button><p class="sub" id="npErr" role="alert"></p></form>`;
+    return;
+  }
   const codes = [...Eq.avis.keys()].filter(c => byCode.has(c));
   const members = [...Eq.membres.values()];
   const rowsEq = codes.map(code => {
@@ -795,6 +802,7 @@ function refresh() {
 }
 
 function tab(name) {
+  if (Eq.me && Eq.mustChange()) name = 'equipe'; // PIN provisoire : rien d'autre avant d'en choisir un
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.id === name));
   document.querySelectorAll('#tabs button').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === name);
@@ -1170,10 +1178,17 @@ document.addEventListener('submit', async e => {
     try {
       $('lgErr').textContent = 'Connexion…';
       await Eq.login($('lgNom').value.trim(), $('lgPin').value.trim());
+      if (Eq.mustChange()) return; // l'onglet Équipe demande maintenant de choisir un PIN
       await syncMine(); await Eq.refresh();
       toast(`Bienvenue ${Eq.me.nom}`);
       tab('carte');
     } catch (err) { if ($('lgErr')) $('lgErr').textContent = err.message; }
+  } else if (e.target.id === 'pinForm') {
+    const a = $('npin1').value.trim(), b = $('npin2').value.trim();
+    if (a !== b) { $('npErr').textContent = 'Les deux PIN sont différents'; return; }
+    if (a === Eq.PIN0) { $('npErr').textContent = 'Choisissez un autre PIN que 0000'; return; }
+    try { await Eq.setPin(a); await syncMine(); await Eq.refresh(); toast('PIN enregistré'); tab('carte'); }
+    catch (err) { $('npErr').textContent = err.message; }
   } else if (e.target.dataset.comment) {
     const txt = $('eqText').value.trim();
     if (!txt) return;
